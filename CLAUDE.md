@@ -161,7 +161,9 @@ suoi `pasti_salvati` (upsert per `data_inizio`).
 - CORS è `allow_origins=["*"]` — da restringere prima di qualsiasi esposizione reale.
 - Le label OCI stanno **in fondo** al Dockerfile di proposito: `revision` cambia
   a ogni commit e invaliderebbe i layer di `apk add`/`pip install`.
-- `requirements.txt` non fissa le versioni; il container gira come root.
+- `requirements.txt` fissa con `==` tutte le versioni, anche le indirette:
+  per aggiornarle seguire la procedura in testa al file (build senza cache,
+  verifiche, `pip freeze` dall'immagine). Il container gira come root.
 
 ## Test
 

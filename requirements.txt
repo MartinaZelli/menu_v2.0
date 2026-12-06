@@ -1,5 +1,39 @@
-fastapi
-uvicorn
-sqlalchemy
-pymysql
-cryptography
+# Dipendenze dell'applicazione, con versioni FISSATE.
+#
+# Prima i nomi erano senza versione: due build dello stesso commit producevano
+# immagini diverse a seconda della cache di Docker (una build riusava
+# starlette 1.6.0 di mesi prima, una senza cache installava la 1.10.0). Una
+# versione dell'immagine deve corrispondere a un solo insieme di librerie.
+#
+# Sono fissate anche le dipendenze INDIRETTE: starlette, che cambiava, non e'
+# elencata qui sotto fra le dirette ma arriva tramite fastapi.
+#
+# Versioni verificate il 2026-12-06 su python:3.12-alpine3.24 con MySQL 8.4:
+# test con -W error, popolamento, sonde e smoke test delle API.
+#
+# Per aggiornare: modificare le dirette, costruire l'immagine senza cache,
+# rifare le verifiche e riportare qui l'output di
+#   docker run --rm <immagine> pip freeze
+
+# --- dirette (usate dal codice) ---
+fastapi==0.165.2
+uvicorn==0.55.0
+SQLAlchemy==2.1.10
+PyMySQL==1.2.4
+cryptography==51.0.1
+
+# --- indirette (richieste dalle dirette) ---
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+cffi==2.1.1
+click==8.5.1
+h11==0.16.0
+idna==3.21
+opentelemetry-api==1.46.1
+pycparser==3.12
+pydantic==2.14.4
+pydantic_core==2.50.5
+starlette==1.10.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0

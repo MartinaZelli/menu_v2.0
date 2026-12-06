@@ -508,12 +508,15 @@ altrimenti qualunque sito può chiamare queste API dal browser di un utente.
 `DELETE /menu/elimina-piatto/{id}` è aperto a chiunque raggiunga la porta 8000, e
 in Kubernetes il Service è un `NodePort` su 30080.
 
-### Dipendenze non fissate
+### Dipendenze fissate
 
-`requirements.txt` elenca i pacchetti senza versione. Due build a distanza di
-mesi possono produrre immagini diverse a parità di codice.
+`requirements.txt` fissa con `==` tutte le versioni, comprese le dipendenze
+indirette. Prima i pacchetti erano senza versione, e due build dello stesso
+commit producevano immagini diverse a seconda della cache di Docker: è
+successo davvero, con starlette 1.6.0 da una cache di mesi prima contro la
+1.10.0 di una build pulita. La procedura di aggiornamento è in testa al file.
 
-Un caso concreto già evitato: `src/database.py` importava `declarative_base` da
+Un caso concreto già evitato quando le versioni non erano fissate: `src/database.py` importava `declarative_base` da
 `sqlalchemy.ext.declarative`, un alias legacy che emette già oggi un
 `MovedIn20Warning` e che sparisce in SQLAlchemy 2.1. Senza versioni fissate
 sarebbe diventato un `ImportError` all'avvio, senza preavviso e senza che nulla
