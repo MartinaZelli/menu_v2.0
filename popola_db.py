@@ -145,6 +145,17 @@ def sincronizza(
 
 
 def popola_db() -> None:
+    # Interruttore per gli ambienti che gestiscono il database con le
+    # migrazioni (python3 -m src.migrazioni): li' questo script cancellerebbe
+    # i piatti aggiunti dall'interfaccia. Il default resta true, quindi chi
+    # lo lancia oggi (compose, Job dei laboratori) non vede differenze.
+    # Il controllo viene PRIMA di tutto il resto: spento, lo script non si
+    # collega e non pretende nemmeno le variabili DB_* (DB_STRICT).
+    if not leggi_bool("POPOLA_DB_ABILITATO", default=True):
+        print("[popola_db] POPOLA_DB_ABILITATO=false: popolamento disattivato, "
+              "il database non viene toccato.")
+        return
+
     stampa_diagnostica(CONFIG)
     verifica_o_esci(CONFIG)
 

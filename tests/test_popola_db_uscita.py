@@ -52,6 +52,29 @@ def test_la_diagnostica_mostra_la_configurazione_usata() -> None:
     assert "password-segretissima" not in esito.stderr
 
 
+def test_disattivato_esce_con_0_senza_collegarsi() -> None:
+    """POPOLA_DB_ABILITATO=false: nessuna connessione, nessuna variabile richiesta.
+
+    Senza variabili DB_* e con DB_STRICT=true lo script normalmente esce con
+    1 (test qui sotto); disattivato non deve nemmeno arrivare a quel punto.
+    """
+    ambiente_pulito = {
+        chiave: valore for chiave, valore in os.environ.items()
+        if not chiave.startswith("DB_")
+    }
+    esito = subprocess.run(
+        [sys.executable, str(RADICE / "popola_db.py")],
+        capture_output=True, text=True, timeout=60,
+        env={**ambiente_pulito, "PYTHONPATH": str(RADICE), "DB_STRICT": "true",
+             "POPOLA_DB_ABILITATO": "false"},
+    )
+
+    assert esito.returncode == 0
+    assert "popolamento disattivato" in esito.stdout
+    assert "Inizializzazione database" not in esito.stdout
+    assert "Sincronizzazione database completata." not in esito.stdout
+
+
 def test_db_strict_termina_se_mancano_le_variabili() -> None:
     ambiente_pulito = {
         chiave: valore for chiave, valore in os.environ.items()
