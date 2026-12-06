@@ -1,4 +1,6 @@
-FROM python:3.12-alpine3.20
+# Alpine 3.20 e' fuori supporto dal 2026-04-01 (nessuna patch di sicurezza).
+# 3.24 e' supportata fino al 2028-06-01; Python 3.12 fino al 2028-10-31.
+FROM python:3.12-alpine3.24
 RUN apk add --no-cache \
     g++ \
     libffi-dev \
