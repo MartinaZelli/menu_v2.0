@@ -19,6 +19,11 @@ RUN mkdir /app/popola_db
 ADD popola_db.py /app/popola_db
 ADD data_piatti.py /app/popola_db
 WORKDIR /app
+# Senza un terminale Python bufferizza stdout: le righe [config] stampate
+# all'avvio comparivano in `docker logs` / `kubectl logs` DOPO quelle di
+# uvicorn, e un crash poteva perderle del tutto. Non bufferizzare rende i log
+# immediati e nell'ordine in cui vengono scritti.
+ENV PYTHONUNBUFFERED=1
 ARG GIT_SHA=unknown
 LABEL org.opencontainers.image.source="https://github.com/MartinaZelli/menu_v2.0"
 LABEL org.opencontainers.image.description="Gestione Menù v2 — FastAPI + MySQL"
