@@ -18,6 +18,8 @@ pytest
 #   .venv/bin/ruff check .
 #   .venv/bin/ruff check --fix .
 ruff
-# httpx e' richiesto da fastapi.testclient.TestClient: e' il client HTTP che
+# httpx2 e' richiesto da fastapi.testclient.TestClient: e' il client HTTP che
 # esegue le richieste contro l'app in memoria, senza aprire una porta di rete.
-httpx
+# Era httpx: Starlette lo accetta ancora ma emette StarletteDeprecationWarning
+# a ogni esecuzione dei test, e prova httpx2 per primo (starlette/testclient.py).
+httpx2
