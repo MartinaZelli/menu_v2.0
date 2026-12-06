@@ -22,9 +22,14 @@ staticamente dalla stessa applicazione. Nessun build step per il frontend.
 ├── popola_db.py             # script di inizializzazione/sincronizzazione DB
 ├── data_piatti.py           # dataset dei piatti (usato da popola_db.py)
 ├── .env                     # NON versionato: credenziali DB + HOST_IP
+├── deploy/chart/           # chart Helm per il cluster homelab (bjw-s common)
+├── .github/workflows/       # publish.yml: immagine + chart a ogni GitHub release
 ├── src/
 │   ├── __init__.py
+│   ├── attesa_db.py         # attesa del database, condivisa popola_db/migrazioni
 │   ├── config.py            # configurazione del DB, condivisa app/popola_db
+│   ├── migrazioni.py        # python3 -m src.migrazioni: applica le migrazioni Alembic
+│   ├── migrations/          # ambiente Alembic e revisioni (schema + dati iniziali)
 │   ├── database.py          # modelli ORM SQLAlchemy + get_db() + init_db()
 │   ├── enums.py             # Proteina, Stagione, Tipologia, Giorni_settimana
 │   ├── health.py            # sonde /health/live e /health/ready
@@ -240,6 +245,7 @@ Facoltative, tutte con un default che riproduce il comportamento precedente:
 | `DB_RETRY_TENTATIVI` | `30` | tentativi di connessione di `popola_db.py` |
 | `DB_RETRY_ATTESA` | `5` | secondi fra un tentativo e l'altro |
 | `POPOLA_DB_SVUOTA_STORICO` | `true` | se `false`, il popolamento non azzera `pasti_salvati` |
+| `POPOLA_DB_ABILITATO` | `true` | se `false`, `popola_db.py` esce con 0 senza collegarsi al database |
 
 I default esistono per retrocompatibilità locale: **in qualsiasi deploy vanno
 sovrascritti tutti**, `DB_NAME` incluso.
@@ -400,9 +406,54 @@ evita di introdurre costrutti che in produzione non girerebbero.
 
 ## Esecuzione su Kubernetes
 
-Il deploy su cluster è descritto in un repo separato:
-[kubernetes-lab](https://github.com/MartinaZelli/kubernetes-lab) — cartella
-`manifests/`.
+Due deploy indipendenti.
+
+**Laboratorio** — manifest scritti a mano in
+[kubernetes-lab](https://github.com/MartinaZelli/kubernetes-lab), cartella
+`manifests/`, con l'immagine `:v2` e `popola_db.py` lanciato da un Job.
+
+**Cluster homelab** — chart Helm in `deploy/chart/`, installato da Flux:
+
+- un Deployment `menu` (uid 1000, root filesystem in sola lettura, sonde su
+  `/health/*`) con l'initContainer `migrate` (`python3 -m src.migrazioni`);
+- uno StatefulSet `menu-mysql` (MySQL 8.4 LTS, uid 999) con il PVC
+  `menu-mysql-data`, conservato anche se il chart viene disinstallato;
+- l'Ingress, disattivato nel chart: il nome host lo decide il cluster;
+- un Secret `menu-secrets` (chiavi `root-password`, `db-password`) che il
+  chart **non** crea: lo fornisce il cluster, cifrato con SOPS.
+
+Immagine e chart si pubblicano **pubblicando una GitHub release** `vX.Y.Z`:
+il workflow `publish.yml` esegue ruff e i test, costruisce l'immagine amd64
+`ghcr.io/martinazelli/menu:X.Y.Z` e pubblica il chart
+`oci://ghcr.io/martinazelli/charts/menu` con la stessa versione. Mai su push
+a `main`.
+
+### Migrazioni invece di `popola_db.py`
+
+Nel cluster il database lo gestisce Alembic, non `popola_db.py`.
+`sincronizza()` allinea il database al dataset e quindi **cancella i piatti
+aggiunti dall'interfaccia**; se uno di quei piatti è usato in un menu salvato
+la cancellazione viola la foreign key e il popolamento fallisce. Lanciato a
+ogni release, avrebbe bloccato ogni aggiornamento.
+
+Le migrazioni in `src/migrations/versions/` invece:
+
+- `0001` crea solo le tabelle mancanti;
+- `0002` inserisce solo i piatti e le macro mancanti (copia congelata del
+  dataset al 2026-12-06), senza aggiornare né cancellare;
+- Alembic registra in `alembic_version` cosa è già applicato: rieseguirle
+  (a ogni riavvio del pod) non fa nulla.
+
+Insieme **adottano** un database già creato da `popola_db.py`: un laboratorio
+può passare alle migrazioni impostando `POPOLA_DB_ABILITATO=false` e lanciando
+`python3 -m src.migrazioni`.
+
+Un piatto nuovo nel dataset = una revisione nuova. Una colonna nuova in un
+modello = una revisione nuova: il test
+`test_lo_schema_delle_migrazioni_coincide_con_i_modelli_orm` fallisce finché
+non c'è.
+
+### Immagine `:v2` del laboratorio
 
 Immagine pubblicata su GHCR:
 
@@ -584,11 +635,12 @@ finisce fra gli obsoleti.
 ## Da fare
 
 - [ ] Dockerfile multi-stage e utente non-root
-- [ ] Versioni fissate in `requirements.txt`
+- [x] Versioni fissate in `requirements.txt`
 - [ ] Restringere CORS
 - [ ] Autenticazione sugli endpoint di scrittura
 - [ ] Sostituire il sentinella `id=999` con un flag esplicito
 - [ ] Preservare i piatti aggiunti dall'interfaccia fra un popolamento e l'altro
+  (risolto nel cluster con le migrazioni; `popola_db.py` li cancella ancora)
 - [ ] Scegliere una licenza (senza file `LICENSE` il codice è "tutti i diritti
   riservati" anche in un repo pubblico)
 

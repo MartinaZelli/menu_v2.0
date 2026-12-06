@@ -35,8 +35,18 @@ python3 -m venv .venv
 # Avvio locale (richiede un MySQL raggiungibile)
 python3 main.py                      # uvicorn su 0.0.0.0:8000
 
-# Popolamento del DB (processo separato, NON eseguito dall'app)
+# Popolamento del DB (processo separato, NON eseguito dall'app; usato da
+# compose e dai lab). Allinea il DB al dataset: cancella i piatti non presenti.
 PYTHONPATH=. python3 popola_db.py
+
+# Migrazioni Alembic (usate dal cluster homelab come initContainer):
+# schema + dati iniziali, inseriscono solo cio' che manca, non cancellano.
+python3 -m src.migrazioni
+
+# Chart Helm (deploy/chart): dipendenze, lint, render
+helm dependency build deploy/chart
+helm lint deploy/chart --strict
+helm template menu deploy/chart --set ingress.main.enabled=true
 
 # Stack containerizzato
 docker compose up --build            # richiede un .env nella radice, con HOST_IP
@@ -104,6 +114,22 @@ volumi persistenti: la colonna non comparirebbe e ogni query fallirebbe con
 `Unknown column`. L'app partirebbe comunque (l'engine è lazy) e HAProxy
 resterebbe verde perché controlla un file statico. Serve una migrazione esplicita.
 
+**Due modi di creare il database, da tenere allineati:**
+- `popola_db.py` (compose, lab): `create_all` + `sincronizza()`, che allinea i
+  dati al dataset e **cancella** i piatti assenti, compresi quelli aggiunti
+  dall'interfaccia;
+- `python3 -m src.migrazioni` (cluster homelab): Alembic,
+  [src/migrations/versions/](src/migrations/versions/). La `0001` crea solo le
+  tabelle mancanti e la `0002` inserisce solo i piatti mancanti per
+  `(nome, proteina)`: **adottano** anche un database creato da `popola_db.py`.
+
+Ogni modifica a un modello ORM richiede una **nuova revisione** in
+`src/migrations/versions/`: `test_lo_schema_delle_migrazioni_coincide_con_i_modelli_orm`
+fallisce se schema e modelli divergono. Le revisioni già scritte non si
+modificano, e non importano né i modelli né `data_piatti.py` (sono fotografie).
+Nel cluster il codice vecchio gira per qualche secondo sullo schema nuovo:
+ogni migrazione deve essere compatibile con la versione precedente.
+
 **Gli enum non arrivano al database.** [src/enums.py](src/enums.py) definisce
 `Proteina`, `Stagione`, `Tipologia`, `Giorni_settimana`, ma le colonne sono
 `String` e i confronti sono sui **valori stringa**. `valore_enum()` in
@@ -156,14 +182,16 @@ suoi `pasti_salvati` (upsert per `data_inizio`).
   log `Sincronizzazione database completata.` è un contratto: la procedura di
   verifica del lab Kubernetes la cerca testualmente.
 - L'app **non crea mai le tabelle**: `init_db()` esiste ma non è chiamato da
-  nessuno. Solo `popola_db.py` esegue `create_all`. È corretto (due repliche che
+  nessuno. Le crea `popola_db.py` (`create_all`) oppure `src.migrazioni`. È corretto (due repliche che
   fanno DDL in parallelo sono una pessima idea), ma è una dipendenza d'ordine.
 - CORS è `allow_origins=["*"]` — da restringere prima di qualsiasi esposizione reale.
 - Le label OCI stanno **in fondo** al Dockerfile di proposito: `revision` cambia
   a ogni commit e invaliderebbe i layer di `apk add`/`pip install`.
 - `requirements.txt` fissa con `==` tutte le versioni, anche le indirette:
   per aggiornarle seguire la procedura in testa al file (build senza cache,
-  verifiche, `pip freeze` dall'immagine). Il container gira come root.
+  verifiche, `pip freeze` dall'immagine). L'immagine non ha `USER`: nel
+  cluster gira come uid 1000 con root filesystem in sola lettura, imposto dal
+  chart (verificato con `docker run --read-only --cap-drop ALL --user 1000:1000`).
 
 ## Test
 
@@ -188,17 +216,31 @@ indispensabile.
 | `DB_USER` | `menu` | |
 | `DB_PASSWORD` | `menu` | |
 | `DB_STRICT` | `false` | se `true`, un default diventa `sys.exit(1)` |
-| `DB_RETRY_TENTATIVI` | `30` | tentativi di connessione di `popola_db.py` |
+| `DB_RETRY_TENTATIVI` | `30` | tentativi di connessione di `popola_db.py` e `src.migrazioni` |
 | `DB_RETRY_ATTESA` | `5` | secondi fra i tentativi |
 | `POPOLA_DB_SVUOTA_STORICO` | `true` | se `false`, conserva i menù salvati |
+| `POPOLA_DB_ABILITATO` | `true` | se `false`, `popola_db.py` esce con 0 senza collegarsi (per chi usa le migrazioni) |
 | `HOST_IP` | — | usato **solo** da Compose per il binding della porta |
 
 I default **non corrispondono a nessuno dei due lab** e sono sbagliati in modo
 plausibile: vanno sempre sovrascritti. La diagnostica all'avvio esiste per
 rendere visibile il fallback.
 
-Il deploy Kubernetes vive in un repo separato:
-https://github.com/MartinaZelli/kubernetes-lab (cartella `manifests/`).
+## Deploy
+
+Due destinazioni, indipendenti:
+- **laboratorio** `kubernetes-lab`: manifest scritti a mano, immagine `:v2`
+  (https://github.com/MartinaZelli/kubernetes-lab, cartella `manifests/`);
+- **cluster homelab** (Flux): chart Helm in [deploy/chart/](deploy/chart/),
+  basato sulla libreria bjw-s `common`. Il repo homelab installa
+  `oci://ghcr.io/martinazelli/charts/menu` a una versione fissata.
+
+Immagine e chart si pubblicano **solo** pubblicando una GitHub release
+`vX.Y.Z` ([.github/workflows/publish.yml](.github/workflows/publish.yml)): test,
+build amd64, push di `ghcr.io/martinazelli/menu:X.Y.Z` e del chart `X.Y.Z`.
+`version` e `appVersion` in `Chart.yaml` restano `0.0.0`: li imposta il
+workflow. Il chart si aspetta un Secret `menu-secrets` (chiavi `root-password`,
+`db-password`) creato dal cluster.
 
 ## Convenzioni
 
