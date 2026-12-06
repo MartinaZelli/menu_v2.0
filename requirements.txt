@@ -21,6 +21,8 @@ uvicorn==0.55.0
 SQLAlchemy==2.1.10
 PyMySQL==1.2.4
 cryptography==51.0.1
+# migrazioni dello schema: python3 -m src.migrazioni
+alembic==1.20.1
 
 # --- indirette (richieste dalle dirette) ---
 annotated-doc==0.0.7
@@ -30,6 +32,8 @@ cffi==2.1.1
 click==8.5.1
 h11==0.16.0
 idna==3.21
+Mako==1.4.3
+MarkupSafe==3.0.4
 opentelemetry-api==1.46.1
 pycparser==3.12
 pydantic==2.14.4
