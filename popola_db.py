@@ -1,9 +1,7 @@
 import sys
-import time
 from typing import Any
 
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 try:
@@ -13,6 +11,7 @@ try:
     # Nei due laboratori il PYTHONPATH=/app e' proprio cio' che li fa
     # funzionare, dato che lo script viene eseguito da /app/popola_db/.
     from data_piatti import PIATTI_DATA
+    from src.attesa_db import attendi_database
     from src.config import (
         CONFIG,
         DATABASE_URL,
@@ -39,33 +38,6 @@ MACRO_DESIDERATE: list[dict[str, Any]] = [
     {"proteina": Proteina.PESCE.value, "frequenza": 3},
     {"proteina": Proteina.UOVA.value, "frequenza": 3},
 ]
-
-
-def attendi_database(engine: Engine, tentativi: int, attesa: int) -> bool:
-    """Attende che il database accetti connessioni.
-
-    Il nome conta: chiamandola test_* pytest la raccoglierebbe come test.
-    """
-    print(f"Inizializzazione database via {CONFIG.host}...")
-
-    for i in range(tentativi):
-        try:
-            with engine.connect() as connection:
-                # Eseguiamo una query di test per verificare la reale operatività
-                connection.execute(text("SELECT 1"))
-                print("Connessione stabilita con successo!")
-                return True
-        except Exception as e:  # noqa: BLE001 - qualunque errore qui significa "database non ancora pronto"
-            # Si stampa anche la CLASSE dell'eccezione: distingue "il database
-            # non e' ancora avviato" (OperationalError di rete, transitorio) da
-            # "le credenziali sono sbagliate" o "il database non esiste", che
-            # non sono transitori e continueranno a fallire fino all'ultimo
-            # tentativo consumando tutto il tempo di attesa.
-            print(f"Tentativo {i+1}/{tentativi}: DB su {CONFIG.host} non pronto... "
-                  f"({type(e).__name__}: {e})")
-            time.sleep(attesa)
-
-    return False
 
 
 Chiave = tuple[str, str | None]
