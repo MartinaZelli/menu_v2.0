@@ -6,3 +6,7 @@ __pycache__/
 
 # Note operative sui due laboratori: contesto locale, non fa parte del progetto.
 NOTE_LAB.md
+
+# Dipendenze del chart scaricate da `helm dependency build`: si rigenerano
+# da Chart.lock, che invece e' versionato.
+/deploy/chart/charts/

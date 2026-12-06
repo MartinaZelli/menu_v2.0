@@ -1,0 +1,12 @@
+# version e appVersion restano 0.0.0 nel repo: il workflow di release li
+# sostituisce con la versione del tag (vX.Y.Z -> X.Y.Z) in `helm package`.
+# Cosi' una versione del chart corrisponde sempre a una sola immagine.
+apiVersion: v2
+name: menu
+type: application
+version: 0.0.0
+appVersion: "0.0.0"
+dependencies:
+  - name: common
+    version: 5.3.0
+    repository: https://bjw-s-labs.github.io/helm-charts/

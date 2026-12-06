@@ -1,0 +1,85 @@
+# Pubblica immagine e chart quando viene pubblicata una GitHub release.
+#
+# Mai su push a main: una versione esiste solo se qualcuno la rilascia, e
+# immagine e chart escono sempre insieme con lo stesso numero (vX.Y.Z -> X.Y.Z).
+# Il cluster homelab installa il chart da oci://ghcr.io/martinazelli/charts/menu
+# fissando quella versione in git.
+#
+# Il tag v2 usato dal laboratorio kubernetes-lab non viene toccato: questo
+# workflow pubblica solo tag X.Y.Z.
+name: publish
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          # La stessa minor dell'immagine (python:3.12-alpine3.24).
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: ruff check .
+      # -W error: un warning e' un errore anche in CI.
+      - run: python -m pytest -W error
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="${TAG#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "release tag $TAG is not vX.Y.Z" >&2
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/martinazelli/menu
+          tags: type=raw,value=${{ steps.version.outputs.value }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - uses: azure/setup-helm@v5
+        with:
+          version: v4.3.2
+      - name: Package and push chart
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          helm repo add bjw-s https://bjw-s-labs.github.io/helm-charts/
+          helm dependency build deploy/chart
+          helm lint deploy/chart --strict
+          helm package deploy/chart --version "$VERSION" --app-version "$VERSION"
+          echo "$REGISTRY_TOKEN" | helm registry login ghcr.io --username "$REGISTRY_USER" --password-stdin
+          helm push "menu-$VERSION.tgz" oci://ghcr.io/martinazelli/charts

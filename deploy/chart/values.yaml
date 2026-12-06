@@ -1,0 +1,278 @@
+# Valori predefiniti del chart. Il cluster che lo installa sovrascrive solo cio'
+# che dipende da lui (nome host dell'Ingress, risorse, dimensione del volume).
+#
+# Il chart si appoggia alla libreria bjw-s "common": nessun Deployment,
+# Service o Ingress scritto a mano, tutto e' generato da questi valori.
+# I nomi delle risorse sono "<release>-<identificativo>", senza ripetizione se
+# coincidono: con release "menu" -> Deployment "menu", StatefulSet e Service
+# "menu-mysql".
+#
+# Il chart si aspetta un Secret "menu-secrets", creato dal cluster, con due
+# chiavi: root-password (utente root di MySQL) e db-password (utente "menu",
+# usato da app e migrazioni).
+
+defaultPodOptions:
+  # Nessun pod parla con l'API di Kubernetes: niente token montato.
+  automountServiceAccountToken: false
+  # Senza questo Kubernetes inietta in ogni pod variabili MENU_MYSQL_PORT,
+  # MENU_MYSQL_SERVICE_HOST, ... per ogni Service del namespace: rumore, e un
+  # rischio di collisione con le variabili che l'app legge davvero.
+  enableServiceLinks: false
+
+# Variabili del database comuni ad app e migrazioni. I NOMI sono il contratto
+# con l'applicazione (src/config.py) e non vanno cambiati.
+# DB_STRICT=true: se una variabile manca il processo esce invece di usare in
+# silenzio un default sbagliato.
+x-db-env: &dbEnv
+  DB_HOST: '{{ include "bjw-s.common.lib.chart.names.fullname" . }}-mysql'
+  DB_PORT: "3306"
+  DB_NAME: menu
+  DB_USER: menu
+  DB_PASSWORD:
+    valueFrom:
+      secretKeyRef:
+        name: menu-secrets
+        key: db-password
+  DB_STRICT: "true"
+
+# Contesto di sicurezza dei container Python: nessun privilegio, root
+# filesystem in sola lettura (l'app non scrive su disco: verificato con
+# docker run --read-only --cap-drop ALL --user 1000:1000).
+x-app-security: &appSecurityContext
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+# L'immagine non ha un'istruzione USER: l'utente non-root si impone qui.
+# I file in /app sono leggibili da tutti, quindi uid 1000 basta.
+x-app-pod-security: &appPodSecurityContext
+  runAsUser: 1000
+  runAsGroup: 1000
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+x-app-image: &appImage
+  repository: ghcr.io/martinazelli/menu
+  tag: "{{ .Chart.AppVersion }}"
+  pullPolicy: IfNotPresent
+
+controllers:
+  menu:
+    type: deployment
+    replicas: 1
+    # Nessun volume nell'app: RollingUpdate avvia il pod nuovo e spegne il
+    # vecchio solo quando il nuovo e' pronto (readiness), senza interruzioni.
+    strategy: RollingUpdate
+    pod:
+      securityContext: *appPodSecurityContext
+    # Le migrazioni dello schema girano qui, PRIMA che parta l'app: il pod
+    # nuovo non serve traffico finche' il database non e' all'ultima
+    # revisione, e un initContainer che fallisce blocca l'avvio (il pod
+    # vecchio intanto continua a servire).
+    # Conseguenza da ricordare: durante il rollout il codice VECCHIO gira per
+    # qualche secondo sullo schema NUOVO. Ogni migrazione deve quindi essere
+    # compatibile con la versione precedente dell'app (prima si aggiunge,
+    # in una release successiva si toglie: "expand/contract").
+    # Non serve un hook Helm: con un hook post-upgrade il codice nuovo
+    # partirebbe prima dello schema nuovo, e con pre-install MySQL al primo
+    # install non esisterebbe ancora.
+    initContainers:
+      migrate:
+        image: *appImage
+        command: [python3, -m, src.migrazioni]
+        env: *dbEnv
+        securityContext: *appSecurityContext
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            memory: 256Mi
+    containers:
+      app:
+        image: *appImage
+        env: *dbEnv
+        securityContext: *appSecurityContext
+        probes:
+          # /health/live non tocca il database: se fallisce, il processo e'
+          # bloccato e va riavviato.
+          liveness:
+            enabled: true
+            custom: true
+            spec:
+              httpGet:
+                path: /health/live
+                port: 8000
+          # /health/ready fa SELECT 1: con il database giu' il pod esce dal
+          # Service ma non viene riavviato (vedi src/health.py).
+          readiness:
+            enabled: true
+            custom: true
+            spec:
+              httpGet:
+                path: /health/ready
+                port: 8000
+          startup:
+            enabled: true
+            custom: true
+            spec:
+              httpGet:
+                path: /health/live
+                port: 8000
+              periodSeconds: 2
+              failureThreshold: 30
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            memory: 512Mi
+
+  mysql:
+    type: statefulset
+    replicas: 1
+    statefulset:
+      # Il Service che "governa" i pod dello StatefulSet e ne determina il
+      # nome DNS stabile (menu-mysql-0.menu-mysql). Senza, la libreria usa
+      # il nome della release, cioe' il Service dell'app.
+      serviceName:
+        identifier: mysql
+    pod:
+      # mysql:8.4 ha gia' l'utente mysql con uid/gid 999. Avviato direttamente
+      # come 999 l'entrypoint salta il cambio di utente e non serve root.
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+    containers:
+      app:
+        image:
+          repository: mysql
+          # 8.4 e' la LTS (supportata fino al 2032-04-30); la 8.0 e' a fine
+          # vita dal 2026-04-30. Tag completo: l'aggiornamento e' una scelta.
+          tag: 8.4.13
+          pullPolicy: IfNotPresent
+        env:
+          MYSQL_DATABASE: menu
+          MYSQL_USER: menu
+          MYSQL_PASSWORD:
+            valueFrom:
+              secretKeyRef:
+                name: menu-secrets
+                key: db-password
+          MYSQL_ROOT_PASSWORD:
+            valueFrom:
+              secretKeyRef:
+                name: menu-secrets
+                key: root-password
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        probes:
+          # -h 127.0.0.1 (TCP) e non il socket: al primo avvio l'entrypoint
+          # inizializza i dati con un server temporaneo SENZA rete, e solo
+          # dopo avvia quello vero sulla 3306. Via socket la sonda direbbe
+          # "pronto" durante l'inizializzazione.
+          # mysqladmin ping esce con 0 anche con "Access denied": dice solo se
+          # il server risponde, quindi non servono credenziali nella sonda.
+          startup:
+            enabled: true
+            custom: true
+            spec:
+              exec:
+                command: [mysqladmin, ping, -h, 127.0.0.1, --silent]
+              periodSeconds: 5
+              # fino a 5 minuti: primo avvio con inizializzazione dei dati
+              failureThreshold: 60
+          readiness:
+            enabled: true
+            custom: true
+            spec:
+              exec:
+                command: [mysqladmin, ping, -h, 127.0.0.1, --silent]
+          liveness:
+            enabled: true
+            custom: true
+            spec:
+              tcpSocket:
+                port: 3306
+        resources:
+          # Misurato: ~440 MiB a riposo con il dataset caricato.
+          # Nessun limite di CPU: superarlo rallenta, e un database lento e'
+          # meglio di uno strozzato; superare la memoria invece uccide.
+          requests:
+            cpu: 250m
+            memory: 512Mi
+          limits:
+            memory: 1Gi
+
+service:
+  menu:
+    controller: menu
+    type: ClusterIP
+    ports:
+      http:
+        port: 8000
+  mysql:
+    controller: mysql
+    type: ClusterIP
+    ports:
+      mysql:
+        port: 3306
+
+# Disattivato qui: e' il cluster a decidere nome host ed esposizione.
+ingress:
+  main:
+    enabled: false
+    className: traefik
+    annotations:
+      traefik.ingress.kubernetes.io/router.entrypoints: websecure
+      traefik.ingress.kubernetes.io/router.tls: "true"
+    hosts:
+      - host: menu.example.invalid
+        paths:
+          - path: /
+            pathType: Prefix
+            service:
+              identifier: menu
+              port: http
+
+persistence:
+  mysql-data:
+    type: persistentVolumeClaim
+    # Con un solo PVC la libreria lo chiamerebbe solo "menu": il suffisso
+    # dice cosa contiene a chi guarda `kubectl get pvc`.
+    suffix: mysql-data
+    accessMode: ReadWriteOnce
+    size: 5Gi
+    storageClass: local-path
+    # Il PVC sopravvive a una disinstallazione del chart: i dati non si
+    # perdono per un errore di configurazione.
+    retain: true
+    advancedMounts:
+      mysql:
+        app:
+          - path: /var/lib/mysql
+  # Con il root filesystem in sola lettura MySQL ha bisogno di due cartelle
+  # scrivibili: il socket e i file temporanei.
+  mysql-run:
+    type: emptyDir
+    advancedMounts:
+      mysql:
+        app:
+          - path: /var/run/mysqld
+  mysql-tmp:
+    type: emptyDir
+    advancedMounts:
+      mysql:
+        app:
+          - path: /tmp
