@@ -17,8 +17,16 @@
         #elenco-settimane .pasti { font-size: 0.8em; opacity: 0.7; white-space: nowrap; }
 
         .testata { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 15px; }
-        .testata .azioni { display: flex; gap: 10px; }
-        .testata a.bottone { background: var(--accent); color: white; padding: 10px 20px; border-radius: 4px; text-decoration: none; font-weight: bold; }
+        .testata .azioni { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        a.bottone { background: var(--accent); color: white; padding: 10px 20px; border-radius: 4px; text-decoration: none; font-weight: bold; }
+        .copia { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; background: #f0f3f5; padding: 6px 10px; border-radius: 6px; }
+        .copia label { font-weight: normal; }
+        @media (max-width: 700px) {
+            /* L'elenco in cima non deve spingere il menu fuori dallo schermo. */
+            #elenco-settimane { max-height: 30vh; }
+            .testata .azioni, .copia { width: 100%; }
+            .testata .azioni > *, .copia button { flex: 1; text-align: center; }
+        }
         .vuoto-grande { color: #7f8c8d; text-align: center; padding: 40px; }
     </style>
 </head>
@@ -63,7 +71,7 @@
             // sicura dentro l'attributo onclick.
             lista.innerHTML = settimane.map(s => `
                 <li class="${s.data_inizio === selezionata ? "selezionata" : ""}" onclick="apriSettimana('${s.data_inizio}')">
-                    <span>${escapeHtml(descriviData(dataDaIso(s.data_inizio)))}</span>
+                    <span>dal ${escapeHtml(descriviData(dataDaIso(s.data_inizio)))}</span>
                     <span class="pasti">${Number(s.pasti)} pasti</span>
                 </li>`).join("");
         }
@@ -79,43 +87,63 @@
             disegnaDettaglio(await res.json());
         }
 
-        // Tabella in sola lettura: per modificare si riapre nel generatore,
+        let settimanaAperta = null;
+
+        // Tabella in sola lettura: per modificare si apre nel generatore,
         // che ha gia' blocchi, editor e salvataggio.
+        function cellaSolaLettura(tabella) {
+            return (giorno, momento) => {
+                const pasti = tabella[giorno][momento];
+                // Uno slot puo' contenere piu' piatti: si mostrano tutti.
+                const cards = (pasti.length ? pasti : [null]).map(p => {
+                    const card = cardPiatto(p);
+                    return `<div class="piatto-card ${card.classi}">${card.html}</div>`;
+                }).join("");
+                return `<td>${cards}</td>`;
+            };
+        }
+
         function disegnaDettaglio(settimana) {
-            const lunedi = dataDaIso(settimana.data_inizio_settimana);
-            let corpo = "";
-            for (const momento of MOMENTI) {
-                corpo += `<tr><td class="momento">${momento.toUpperCase()}</td>`;
-                for (const giorno of GIORNI_KEY) {
-                    const pasti = settimana.tabella[giorno][momento];
-                    // Uno slot puo' contenere piu' piatti: si mostrano tutti.
-                    const cards = (pasti.length ? pasti : [null]).map(p => {
-                        const card = cardPiatto(p);
-                        return `<div class="piatto-card ${card.classi}">${card.html}</div>`;
-                    }).join("");
-                    corpo += `<td>${cards}</td>`;
-                }
-                corpo += "</tr>";
-            }
+            settimanaAperta = settimana;
+            const inizio = dataDaIso(settimana.data_inizio_settimana);
+            const dataIso = encodeURIComponent(settimana.data_inizio_settimana);
+            const { testa, corpo } = tabellaSettimana(inizio, cellaSolaLettura(settimana.tabella));
 
             document.getElementById("dettaglio").innerHTML = `
                 <div class="testata">
-                    <h2>Settimana del ${escapeHtml(descriviData(lunedi))}</h2>
+                    <h2>Menu dal ${escapeHtml(descriviData(inizio))}</h2>
                     <div class="azioni">
-                        <a class="bottone" href="index.html?settimana=${encodeURIComponent(settimana.data_inizio_settimana)}">✏️ Riapri nel generatore</a>
+                        <a class="bottone" href="index.html?settimana=${dataIso}">✏️ Modifica</a>
                         <button class="btn-errore" onclick="eliminaSettimana()">🗑️ Elimina</button>
                     </div>
                 </div>
+                <div class="testata">
+                    <div class="copia">
+                        <label for="data-copia">📋 Usa questo menu dal</label>
+                        <input type="date" id="data-copia" value="${formattaDataLocale(new Date())}">
+                        <button class="btn-piccolo" onclick="copiaSuData()">Apri la copia</button>
+                    </div>
+                </div>
                 <table class="tabella-settimana">
-                    <thead>${intestazioneSettimana(lunedi)}</thead>
+                    <thead>${testa}</thead>
                     <tbody>${corpo}</tbody>
                 </table>`;
+        }
+
+        // Apre il generatore con il menu spostato sulla nuova data (per
+        // posizione: il 1° giorno del menu diventa il giorno scelto). Nulla
+        // viene salvato finche' non si preme "Salva" nel generatore.
+        function copiaSuData() {
+            const destinazione = document.getElementById("data-copia").value;
+            if (!destinazione || !selezionata) return;
+            const parametri = new URLSearchParams({ settimana: selezionata, data: destinazione });
+            location.href = `index.html?${parametri}`;
         }
 
         async function eliminaSettimana() {
             if (!selezionata) return;
             const descrizione = descriviData(dataDaIso(selezionata));
-            if (!confirm(`Eliminare il menu della settimana del ${descrizione}? Non si può annullare.`)) return;
+            if (!confirm(`Eliminare il menu dal ${descrizione}? Non si può annullare.`)) return;
 
             const res = await fetch(`/menu/settimane/${encodeURIComponent(selezionata)}`, { method: "DELETE" });
             if (!res.ok) {
@@ -124,9 +152,15 @@
             }
             mostraMessaggio(`Menu del ${descrizione} eliminato.`);
             selezionata = null;
+            settimanaAperta = null;
             document.getElementById("dettaglio").innerHTML = `<p class="vuoto-grande">Scegli una settimana dall'elenco.</p>`;
             await caricaElenco();
         }
+
+        // Al passaggio desktop/smartphone (es. rotazione) si ridisegna la tabella.
+        VISTA_COMPATTA.addEventListener("change", () => {
+            if (settimanaAperta) disegnaDettaglio(settimanaAperta);
+        });
 
         // All'apertura si mostra subito la settimana piu' recente.
         caricaElenco().then(() => {

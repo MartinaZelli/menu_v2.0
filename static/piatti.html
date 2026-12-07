@@ -31,6 +31,30 @@
         #tabella-piatti th.ordinabile:hover { background: #34495e; }
         #tabella-piatti td.assente { color: #aaa; }
         #tabella-piatti tbody tr:hover { background: #fafafa; }
+        .azioni-riga { display: flex; gap: 6px; }
+
+        /* Finestra di modifica: <dialog> nativo, con showModal() il browser
+           gestisce da solo sfondo, focus e chiusura con Esc. */
+        #dialogo-modifica { border: none; border-radius: 12px; padding: 20px; width: 380px; max-width: calc(100vw - 40px); box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+        #dialogo-modifica::backdrop { background: rgba(0,0,0,0.4); }
+        #dialogo-modifica .campi { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; }
+        #dialogo-modifica .campi input[type=text], #dialogo-modifica .campi select, #dialogo-modifica .campi input[type=number] { width: 100%; box-sizing: border-box; }
+        #dialogo-modifica .nota { font-size: 0.8em; color: #7f8c8d; margin: 12px 0; }
+        #dialogo-modifica .errore { color: var(--errore); font-size: 0.85em; min-height: 1em; }
+        #dialogo-modifica .bottoni { display: flex; gap: 10px; justify-content: flex-end; }
+
+        @media (max-width: 700px) {
+            .filtri > * { flex: 1 1 45%; }
+            .azioni-form { flex-wrap: wrap; }
+            .azioni-form button { flex: 1; }
+            #righe-nuove td.centro { text-align: left; }
+            #righe-nuove td { flex-wrap: wrap; }
+            #righe-nuove .errore-riga { flex-basis: 100%; }
+            #righe-nuove .errore-riga:empty { display: none; }
+            #righe-nuove input[type=number] { width: 90px; }
+            .azioni-riga { width: 100%; }
+            .azioni-riga button { flex: 1; }
+        }
     </style>
 </head>
 <body>
@@ -39,7 +63,7 @@
     <div class="container">
         <div class="pannello">
             <h2>➕ Aggiungi piatti</h2>
-            <table>
+            <table class="a-schede">
                 <thead>
                     <tr><th>Nome</th><th>Proteina</th><th>Stagione</th><th>Tipologia</th><th>Minuti</th><th>Per lavoro</th><th></th></tr>
                 </thead>
@@ -67,12 +91,30 @@
                 <button class="btn-neutro btn-piccolo" onclick="azzeraFiltri()">Azzera</button>
                 <span class="conteggio" id="conteggio"></span>
             </div>
-            <table id="tabella-piatti">
+            <table id="tabella-piatti" class="a-schede">
                 <thead><tr id="intestazione-elenco"></tr></thead>
                 <tbody></tbody>
             </table>
         </div>
     </div>
+
+    <dialog id="dialogo-modifica">
+        <h3 style="margin-top:0">✏️ Modifica piatto</h3>
+        <div class="campi">
+            <label for="mod-nome">Nome</label><input type="text" id="mod-nome">
+            <label for="mod-proteina">Proteina</label><select id="mod-proteina"></select>
+            <label for="mod-stagione">Stagione</label><select id="mod-stagione"></select>
+            <label for="mod-tipologia">Tipologia</label><select id="mod-tipologia"></select>
+            <label for="mod-tempo">Minuti</label><input type="number" id="mod-tempo" min="0" step="5">
+            <label for="mod-lavoro">Per lavoro</label><input type="checkbox" id="mod-lavoro">
+        </div>
+        <p class="nota">Se il piatto compare in menu salvati, lì resta com'era: viene conservato come piatto "fuori archivio".</p>
+        <div class="errore" id="mod-errore"></div>
+        <div class="bottoni">
+            <button class="btn-neutro" onclick="chiudiModifica()">Annulla</button>
+            <button class="btn-ok" onclick="salvaModifica()">💾 Salva</button>
+        </div>
+    </dialog>
 
     <script src="comune.js"></script>
     <script>
@@ -101,13 +143,13 @@
 
             const riga = document.createElement("tr");
             riga.innerHTML = `
-                <td><input type="text" data-campo="nome" placeholder="Nome piatto">
+                <td data-etichetta="Nome"><input type="text" data-campo="nome" placeholder="Nome piatto">
                     <div class="errore-riga"></div></td>
-                <td><select data-campo="proteina">${opzioni(PROTEINE, da("proteina") ?? "legumi", "nessuna (contorno)")}</select></td>
-                <td><select data-campo="stagione">${opzioni(STAGIONI, da("stagione") ?? "generico")}</select></td>
-                <td><select data-campo="tipologia">${opzioni(TIPOLOGIE, da("tipologia") ?? "unico")}</select></td>
-                <td><input type="number" data-campo="tempo" min="0" step="5" placeholder="min"></td>
-                <td class="centro"><input type="checkbox" data-campo="adatto_al_lavoro"></td>
+                <td data-etichetta="Proteina"><select data-campo="proteina">${opzioni(PROTEINE, da("proteina") ?? "legumi", "nessuna (contorno)")}</select></td>
+                <td data-etichetta="Stagione"><select data-campo="stagione">${opzioni(STAGIONI, da("stagione") ?? "generico")}</select></td>
+                <td data-etichetta="Tipologia"><select data-campo="tipologia">${opzioni(TIPOLOGIE, da("tipologia") ?? "unico")}</select></td>
+                <td data-etichetta="Minuti"><input type="number" data-campo="tempo" min="0" step="5" placeholder="min"></td>
+                <td class="centro" data-etichetta="Per lavoro"><input type="checkbox" data-campo="adatto_al_lavoro"></td>
                 <td class="centro"><button class="btn-errore btn-piccolo" title="Togli riga" onclick="togliRiga(this)">✕</button></td>`;
             tbody.appendChild(riga);
             riga.querySelector("[data-campo=nome]").focus();
@@ -292,10 +334,10 @@
                 && (!lavoro || p.adatto_al_lavoro === (lavoro === "si"));
         }
 
-        function cella(valore) {
+        function cella(valore, etichetta) {
             return valore === null || valore === undefined
-                ? `<td class="assente">—</td>`
-                : `<td>${escapeHtml(valore)}</td>`;
+                ? `<td class="assente" data-etichetta="${etichetta}">—</td>`
+                : `<td data-etichetta="${etichetta}">${escapeHtml(valore)}</td>`;
         }
 
         // Tutto lato client: sono poche centinaia di righe, filtrare e ordinare
@@ -310,12 +352,15 @@
             document.querySelector("#tabella-piatti tbody").innerHTML = visibili.map(p => `
                 <tr>
                     <td><span class="${classeProteina(p.proteina)}" style="padding:2px 6px; border-radius:3px">${escapeHtml(p.nome)}</span></td>
-                    ${cella(p.proteina)}
-                    ${cella(p.stagione)}
-                    ${cella(p.tipologia)}
-                    ${cella(p.tempo)}
-                    <td>${p.adatto_al_lavoro ? "✅" : ""}</td>
-                    <td><button class="btn-errore btn-piccolo" onclick="eliminaPiatto(${Number(p.id)})">Elimina</button></td>
+                    ${cella(p.proteina, "Proteina")}
+                    ${cella(p.stagione, "Stagione")}
+                    ${cella(p.tipologia, "Tipologia")}
+                    ${cella(p.tempo, "Minuti")}
+                    <td data-etichetta="Lavoro">${p.adatto_al_lavoro ? "✅" : "—"}</td>
+                    <td><div class="azioni-riga">
+                        <button class="btn-piccolo" onclick="apriModifica(${Number(p.id)})">✏️ Modifica</button>
+                        <button class="btn-errore btn-piccolo" onclick="eliminaPiatto(${Number(p.id)})">Elimina</button>
+                    </div></td>
                 </tr>`).join("");
             document.getElementById("conteggio").textContent = `${visibili.length} di ${tuttiPiatti.length} piatti`;
         }
@@ -332,16 +377,78 @@
 
         async function eliminaPiatto(id) {
             const piatto = tuttiPiatti.find(p => p.id === id);
-            if (!confirm(`Sicuro di voler eliminare "${piatto ? piatto.nome : id}"?`)) return;
+            if (!confirm(`Eliminare "${piatto ? piatto.nome : id}" dall'archivio?\n`
+                         + "Nei menu salvati che lo usano resterà come piatto fuori archivio.")) return;
 
             const res = await fetch(`/menu/elimina-piatto/${id}`, { method: "DELETE" });
-            // L'esito va controllato: un'eliminazione fallita (es. 409, piatto
-            // usato in un menu salvato) altrimenti sembrerebbe riuscita.
+            // L'esito va controllato: un'eliminazione fallita altrimenti sembrerebbe riuscita.
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
                 return;
             }
-            mostraMessaggio("Piatto eliminato.");
+            const esito = await res.json();
+            mostraMessaggio("Piatto eliminato." + notaStaccati(esito.pasti_staccati));
+            await caricaPiatti();
+        }
+
+        // --- Modifica ---------------------------------------------------------
+
+        let inModifica = null;
+
+        function notaStaccati(quanti) {
+            return quanti ? ` ${quanti} pasti nei menu salvati conservano la versione precedente.` : "";
+        }
+
+        function apriModifica(id) {
+            const piatto = tuttiPiatti.find(p => p.id === id);
+            if (!piatto) return;
+            inModifica = piatto;
+            document.getElementById("mod-nome").value = piatto.nome;
+            document.getElementById("mod-proteina").innerHTML = opzioni(PROTEINE, piatto.proteina, "nessuna (contorno)");
+            document.getElementById("mod-stagione").innerHTML = opzioni(STAGIONI, piatto.stagione ?? "generico");
+            document.getElementById("mod-tipologia").innerHTML = opzioni(TIPOLOGIE, piatto.tipologia ?? "unico");
+            document.getElementById("mod-tempo").value = piatto.tempo ?? "";
+            document.getElementById("mod-lavoro").checked = Boolean(piatto.adatto_al_lavoro);
+            document.getElementById("mod-errore").textContent = "";
+            document.getElementById("dialogo-modifica").showModal();
+        }
+
+        function chiudiModifica() {
+            document.getElementById("dialogo-modifica").close();
+            inModifica = null;
+        }
+
+        async function salvaModifica() {
+            if (!inModifica) return;
+            const errore = document.getElementById("mod-errore");
+            const tempo = document.getElementById("mod-tempo").value;
+            const dati = {
+                nome: document.getElementById("mod-nome").value.trim(),
+                proteina: document.getElementById("mod-proteina").value || null,
+                stagione: document.getElementById("mod-stagione").value,
+                tipologia: document.getElementById("mod-tipologia").value,
+                tempo: tempo === "" ? null : Number(tempo),
+                adatto_al_lavoro: document.getElementById("mod-lavoro").checked,
+            };
+            const problema = controllaRiga(dati);
+            if (problema) {
+                errore.textContent = problema;
+                return;
+            }
+
+            const res = await fetch(`/menu/modifica-piatto/${inModifica.id}`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(dati),
+            });
+            if (!res.ok) {
+                // Il dialogo resta aperto: si corregge senza ricompilare tutto.
+                errore.textContent = await messaggioErrore(res);
+                return;
+            }
+            const esito = await res.json();
+            chiudiModifica();
+            mostraMessaggio("Piatto aggiornato." + notaStaccati(esito.pasti_staccati));
             await caricaPiatti();
         }
 

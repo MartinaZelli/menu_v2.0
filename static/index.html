@@ -8,9 +8,14 @@
     <style>
         .filter-section { max-width: 1200px; margin: 0 auto 20px auto; display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-end; }
         .filter-group { display: flex; flex-direction: column; gap: 5px; }
-        .aiuto { font-size: 0.75em; color: #7f8c8d; font-weight: normal; }
+        .scelte-stagione { display: flex; flex-wrap: wrap; gap: 6px; }
+        .scelte-stagione label { font-weight: normal; border: 1px solid #ccc; border-radius: 16px; padding: 5px 12px; cursor: pointer; user-select: none; background: white; }
+        .scelte-stagione label:has(input:checked) { background: var(--accent); border-color: var(--accent); color: white; }
+        .scelte-stagione input { display: none; }
+        .pulsanti { display: flex; flex-wrap: wrap; gap: 10px; }
 
-        #banner-storico { max-width: 1200px; margin: 0 auto 20px auto; padding: 12px 20px; border-radius: 8px; background: #fff3cd; border: 1px solid #f0d78c; display: none; }
+        #banner-storico { max-width: 1200px; margin: 0 auto 20px auto; padding: 12px 20px; border-radius: 8px; background: #fff3cd; border: 1px solid #f0d78c; display: none; box-sizing: border-box; }
+        #banner-storico.copia { background: #e8f4fd; border-color: #a9d3f5; }
 
         .contenitore-tabella { max-width: 1200px; margin: 0 auto; }
         .cella-pasto { cursor: pointer; position: relative; transition: transform 0.1s; }
@@ -27,9 +32,19 @@
 
         #modal-editor {
             display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            background: white; padding: 25px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); z-index: 1000; width: 300px;
+            background: white; padding: 25px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); z-index: 1000;
+            width: 300px; max-width: calc(100vw - 40px); box-sizing: border-box;
         }
+        #modal-editor input, #modal-editor select { width: 100%; box-sizing: border-box; }
         .overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.4); z-index: 999; backdrop-filter: blur(2px); }
+
+        @media (max-width: 700px) {
+            .filter-section { flex-direction: column; align-items: stretch; gap: 14px; }
+            .pulsanti button { flex: 1; padding: 10px 8px; }
+            /* Su touch non c'e' hover: l'ingrandimento resterebbe "appeso" dopo il tocco. */
+            .cella-pasto:hover { transform: none; }
+            .lock-btn { width: 26px; height: 26px; }  /* bersaglio piu' grande per il dito */
+        }
     </style>
 </head>
 <body>
@@ -40,14 +55,13 @@
 
     <div class="filter-section pannello">
         <div class="filter-group">
-            <label for="stagione">Stagione</label>
-            <select id="stagione">
-                <option value="">Tutte</option>
-                <option value="estate">Estate</option>
-                <option value="mezza stagione">Mezza stagione</option>
-                <option value="inverno">Inverno</option>
-            </select>
-            <span class="aiuto">i piatti "generici" sono sempre inclusi</span>
+            <label>Stagioni</label>
+            <div class="scelte-stagione" id="stagioni">
+                <label><input type="checkbox" value="estate"> Estate</label>
+                <label><input type="checkbox" value="mezza stagione"> Mezza stagione</label>
+                <label><input type="checkbox" value="inverno"> Inverno</label>
+                <label><input type="checkbox" value="generico"> Generico</label>
+            </div>
         </div>
         <div class="filter-group">
             <label for="tempo-massimo">Tempo max</label>
@@ -61,13 +75,14 @@
             </select>
         </div>
         <div class="filter-group">
-            <label for="data-inizio">Settimana del</label>
+            <label for="data-inizio">Dal giorno</label>
             <input type="date" id="data-inizio" onchange="cambiaData()">
-            <span class="aiuto">qualunque giorno: si parte dal suo lunedì</span>
         </div>
-        <button onclick="generaMenu()">✨ Genera Menu</button>
-        <button onclick="accettaESalvaMenu()" class="btn-ok">✅ Accetta e Salva</button>
-        <button onclick="resetMenu()" class="btn-errore">Svuota</button>
+        <div class="pulsanti">
+            <button onclick="generaMenu()">✨ Genera</button>
+            <button onclick="accettaESalvaMenu()" class="btn-ok">✅ Salva</button>
+            <button onclick="resetMenu()" class="btn-errore">Svuota</button>
+        </div>
     </div>
 
     <div class="contenitore-tabella">
@@ -108,43 +123,83 @@
 
         // Stato della pagina:
         // - ultimoMenuServer: l'ultima tabella ricevuta (generata o caricata dallo storico);
-        // - pastiBloccati: i pasti fissati dall'utente, che il generatore deve rispettare.
+        // - pastiBloccati: i pasti fissati dall'utente, che il generatore deve rispettare;
+        // - dataCorrente: la data a cui si riferiscono tabella e blocchi (serve
+        //   a spostarli per posizione quando la data cambia);
+        // - dataOrigine: se il menu viene dallo storico, la data con cui e' salvato.
         let ultimoMenuServer = null;
         let pastiBloccati = [];
+        let dataCorrente = null;
+        let dataOrigine = null;
 
         window.onload = async () => {
-            const parametro = new URLSearchParams(location.search).get("settimana");
-            const caricata = parametro ? await caricaSettimanaSalvata(parametro) : false;
-            if (!caricata) {
-                impostaData(lunediDi(new Date()));
+            const parametri = new URLSearchParams(location.search);
+            const daAprire = parametri.get("settimana");
+            const caricata = daAprire ? await caricaSettimanaSalvata(daAprire) : false;
+            if (!caricata) impostaData(new Date());
+
+            // ?data=AAAA-MM-GG insieme a ?settimana: "copia su un'altra data"
+            // dallo storico. Si sposta il menu caricato come farebbe l'utente
+            // cambiando la data a mano.
+            const destinazione = parametri.get("data");
+            if (caricata && destinazione) {
+                document.getElementById("data-inizio").value = destinazione;
+                cambiaData();
             }
-            // La stagione si propone in base al mese, solo all'apertura: cambiarla
-            // a ogni cambio di data sovrascriverebbe una scelta fatta a mano.
-            document.getElementById("stagione").value = stagionePerData(dataSelezionata());
+
+            // Stagioni proposte all'apertura: quella del mese + generico.
+            // Non si ricalcolano al cambio di data: sovrascriverebbero una scelta fatta a mano.
+            selezionaStagioni([stagionePerData(dataSelezionata()), "generico"]);
             renderTable();
+            aggiornaBanner();
+            VISTA_COMPATTA.addEventListener("change", renderTable);
         };
+
+        // --- Stagioni ----------------------------------------------------
+
+        function selezionaStagioni(valori) {
+            for (const casella of document.querySelectorAll("#stagioni input")) {
+                casella.checked = valori.includes(casella.value);
+            }
+        }
+
+        function stagioniSelezionate() {
+            return [...document.querySelectorAll("#stagioni input:checked")].map(c => c.value);
+        }
+
+        // --- Data --------------------------------------------------------
 
         function dataSelezionata() {
             return dataDaIso(document.getElementById("data-inizio").value);
         }
 
-        function impostaData(lunedi) {
-            document.getElementById("data-inizio").value = formattaDataLocale(lunedi);
+        function impostaData(data) {
+            document.getElementById("data-inizio").value = formattaDataLocale(data);
+            dataCorrente = data;
         }
 
-        // Le colonne sono sempre Lunedì…Domenica: una data di mercoledì
-        // produrrebbe intestazioni sbagliate e un menu salvato sotto una data
-        // che non e' l'inizio della settimana. Si riporta al lunedì.
+        // La settimana parte dal giorno scelto. Se c'e' gia' un menu, i pasti
+        // si spostano PER POSIZIONE: il 1° giorno del menu va sul nuovo 1°
+        // giorno (vedi rimappaTabella in comune.js).
         function cambiaData() {
             const valore = document.getElementById("data-inizio").value;
             if (!valore) return;
-            impostaData(lunediDi(dataDaIso(valore)));
+            const nuova = dataDaIso(valore);
+            if (dataCorrente) {
+                if (ultimoMenuServer) ultimoMenuServer = rimappaTabella(ultimoMenuServer, dataCorrente, nuova);
+                for (const blocco of pastiBloccati) {
+                    blocco.giorno = rimappaGiorno(blocco.giorno, dataCorrente, nuova);
+                }
+            }
+            dataCorrente = nuova;
             renderTable();
+            aggiornaBanner();
         }
 
-        // Apre una settimana dallo storico (link "Riapri nel generatore").
-        // Diventa il menu corrente: si puo' bloccare, rigenerare e risalvare,
-        // e il salvataggio sovrascrive la stessa settimana.
+        // --- Menu dallo storico -------------------------------------------
+
+        // Apre una settimana salvata come menu corrente: si puo' bloccare,
+        // rigenerare e risalvare. Cambiando la data diventa una copia.
         async function caricaSettimanaSalvata(dataIso) {
             const res = await fetch(`/menu/settimane/${encodeURIComponent(dataIso)}`);
             if (!res.ok) {
@@ -153,14 +208,33 @@
             }
             const settimana = await res.json();
             impostaData(dataDaIso(settimana.data_inizio_settimana));
+            dataOrigine = settimana.data_inizio_settimana;
             ultimoMenuServer = settimana.tabella;
-            const banner = document.getElementById("banner-storico");
-            banner.innerHTML = `📚 Stai modificando il menu salvato della settimana del
-                <strong>${escapeHtml(descriviData(dataSelezionata()))}</strong>.
-                Blocca i piatti che vuoi tenere e rigenera il resto, poi salva per sovrascriverlo.`;
-            banner.style.display = "block";
             return true;
         }
+
+        function aggiornaBanner() {
+            const banner = document.getElementById("banner-storico");
+            if (!dataOrigine) {
+                banner.style.display = "none";
+                return;
+            }
+            const origine = escapeHtml(descriviData(dataDaIso(dataOrigine)));
+            const corrente = document.getElementById("data-inizio").value;
+            if (corrente === dataOrigine) {
+                banner.className = "";
+                banner.innerHTML = `📚 Stai modificando il menu salvato <strong>dal ${origine}</strong>.
+                    Salvando lo sovrascrivi. Per usarlo in un'altra settimana cambia la data: diventa una copia.`;
+            } else {
+                banner.className = "copia";
+                banner.innerHTML = `📋 Copia del menu <strong>dal ${origine}</strong>, spostata
+                    <strong>dal ${escapeHtml(descriviData(dataSelezionata()))}</strong>.
+                    Salvando crei un nuovo menu; quello originale resta com'è.`;
+            }
+            banner.style.display = "block";
+        }
+
+        // --- Tabella -------------------------------------------------------
 
         function pastoDellaCella(giorno, momento) {
             const bloccato = pastiBloccati.find(p => p.giorno === giorno && p.momento === momento);
@@ -169,31 +243,29 @@
             return { pasto: pasto || null, bloccato: false };
         }
 
-        function renderTable() {
-            document.getElementById("menu-head").innerHTML = intestazioneSettimana(dataSelezionata());
-
-            let html = "";
-            for (const momento of MOMENTI) {
-                html += `<tr><td class="momento">${momento.toUpperCase()}</td>`;
-                for (const giorno of GIORNI_KEY) {
-                    const { pasto, bloccato } = pastoDellaCella(giorno, momento);
-                    const card = cardPiatto(pasto);
-                    // Un segnaposto "Manca ..." non si blocca: non e' un piatto da tenere.
-                    const bloccabile = pasto && !eSegnapostoManca(pasto);
-                    // giorno e momento vengono da costanti, non da dati: sicuri negli attributi.
-                    html += `
-                        <td class="cella-pasto" onclick="apriEditor('${giorno}', '${momento}')">
-                            <div class="piatto-card ${card.classi} ${bloccato ? "bloccato" : ""}">
-                                ${bloccabile ? `<div class="lock-btn" onclick="toggleBlocco(event, '${giorno}', '${momento}')"
-                                    title="${bloccato ? "Sblocca" : "Blocca"}">${bloccato ? "🔒" : "🔓"}</div>` : ""}
-                                ${card.html}
-                            </div>
-                        </td>`;
-                }
-                html += "</tr>";
-            }
-            document.getElementById("menu-body").innerHTML = html;
+        // giorno e momento vengono da costanti, non da dati: sicuri negli attributi.
+        function cellaPasto(giorno, momento) {
+            const { pasto, bloccato } = pastoDellaCella(giorno, momento);
+            const card = cardPiatto(pasto);
+            // Un segnaposto "Manca ..." non si blocca: non e' un piatto da tenere.
+            const bloccabile = pasto && !eSegnapostoManca(pasto);
+            const lucchetto = bloccabile
+                ? `<div class="lock-btn" onclick="toggleBlocco(event, '${giorno}', '${momento}')"
+                       title="${bloccato ? "Sblocca" : "Blocca"}">${bloccato ? "🔒" : "🔓"}</div>`
+                : "";
+            return `
+                <td class="cella-pasto" onclick="apriEditor('${giorno}', '${momento}')">
+                    <div class="piatto-card ${card.classi} ${bloccato ? "bloccato" : ""}">${lucchetto}${card.html}</div>
+                </td>`;
         }
+
+        function renderTable() {
+            const { testa, corpo } = tabellaSettimana(dataSelezionata(), cellaPasto);
+            document.getElementById("menu-head").innerHTML = testa;
+            document.getElementById("menu-body").innerHTML = corpo;
+        }
+
+        // --- Editor e blocchi -----------------------------------------------
 
         function apriEditor(giorno, momento) {
             document.getElementById("edit-giorno").value = giorno;
@@ -228,10 +300,10 @@
                 return;
             }
 
-            // Se il nome e' quello del piatto gia' visibile, si blocca il piatto
-            // vero (con il suo id): resta collegato all'archivio anche nello storico.
+            // Se nome e proteina sono quelli del piatto gia' visibile, si blocca il
+            // piatto vero (con il suo id): resta collegato all'archivio anche nello storico.
             const { pasto } = pastoDellaCella(giorno, momento);
-            const stessoPiatto = pasto && pasto.id !== ID_SEGNAPOSTO && pasto.nome === nome && pasto.proteina === proteina;
+            const stessoPiatto = pasto && pasto.nome === nome && pasto.proteina === proteina;
             const piatto = stessoPiatto ? pasto
                 : { id: ID_SEGNAPOSTO, nome: nome, proteina: proteina, tempo: 15, adatto_al_lavoro: true };
 
@@ -265,11 +337,23 @@
             renderTable();
         }
 
+        // --- Server ----------------------------------------------------------
+
+        // Salvare su una data che ha gia' un menu (diverso da quello che si sta
+        // modificando) lo sovrascriverebbe: meglio chiedere prima.
+        async function confermaSovrascrittura(dataIso) {
+            if (dataIso === dataOrigine) return true;
+            const res = await fetch(`/menu/settimane/${encodeURIComponent(dataIso)}`);
+            if (res.status === 404) return true;
+            return confirm(`Esiste già un menu salvato dal ${descriviData(dataDaIso(dataIso))}. Sovrascriverlo?`);
+        }
+
         async function accettaESalvaMenu() {
             if (!ultimoMenuServer) {
                 mostraMessaggio("Genera prima un menu per poterlo salvare!", "errore");
                 return;
             }
+            const dataIso = document.getElementById("data-inizio").value;
 
             // I pasti bloccati dopo l'ultima generazione vivono solo in pastiBloccati:
             // renderTable() li disegna, ma non li scrive in ultimoMenuServer. Senza
@@ -282,22 +366,23 @@
                 }
             }
 
-            const payload = {
-                data_inizio_settimana: document.getElementById("data-inizio").value,
-                tabella: tabella,
-            };
-
             try {
+                if (!(await confermaSovrascrittura(dataIso))) return;
                 const res = await fetch("/menu/salva", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload),
+                    body: JSON.stringify({ data_inizio_settimana: dataIso, tabella: tabella }),
                 });
                 if (!res.ok) {
                     mostraMessaggio(await messaggioErrore(res), "errore");
                     return;
                 }
-                mostraMessaggio(`Menu della settimana del ${descriviData(dataSelezionata())} salvato.`);
+                mostraMessaggio(`Menu dal ${descriviData(dataSelezionata())} salvato.`);
+                // Da qui in poi si sta modificando il menu appena salvato:
+                // l'indirizzo lo riflette, cosi' un ricaricamento riapre questo.
+                dataOrigine = dataIso;
+                history.replaceState(null, "", `?settimana=${dataIso}`);
+                aggiornaBanner();
             } catch (errore) {
                 console.error(errore);
                 mostraMessaggio("Errore di connessione al server.", "errore");
@@ -305,10 +390,13 @@
         }
 
         async function generaMenu() {
-            const stagione = document.getElementById("stagione").value;
+            const stagioni = stagioniSelezionate();
+            if (!stagioni.length) {
+                mostraMessaggio("Seleziona almeno una stagione.", "errore");
+                return;
+            }
             const corpo = {
-                // "Tutte" = nessun filtro: null, non una lista vuota di stagioni.
-                stagioni: stagione ? [stagione] : null,
+                stagioni: stagioni,
                 tempo_massimo: parseInt(document.getElementById("tempo-massimo").value, 10),
                 data_inizio_settimana: document.getElementById("data-inizio").value,
                 pasti_bloccati: pastiBloccati,
@@ -335,13 +423,13 @@
             }
         }
 
-        // Svuota tutto: menu corrente e blocchi. Prima toglieva solo i blocchi e
-        // il menu restava a video, contro quanto promette il nome del bottone.
+        // Svuota tutto: menu corrente, blocchi e collegamento allo storico.
         function resetMenu() {
             pastiBloccati = [];
             ultimoMenuServer = null;
-            document.getElementById("banner-storico").style.display = "none";
+            dataOrigine = null;
             history.replaceState(null, "", location.pathname);
+            aggiornaBanner();
             renderTable();
         }
     </script>

@@ -46,18 +46,40 @@ function formattaDataLocale(data) {
     return `${data.getFullYear()}-${mm}-${gg}`;
 }
 
-// getDay() conta da domenica = 0; (giorno + 6) % 7 conta da lunedi' = 0.
-function lunediDi(data) {
-    const risultato = new Date(data.getFullYear(), data.getMonth(), data.getDate());
-    risultato.setDate(risultato.getDate() - (risultato.getDay() + 6) % 7);
-    return risultato;
-}
-
 function descriviData(data) {
     return data.toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 }
 
-// Stagione proposta per una data: e' solo un suggerimento iniziale del select.
+// La settimana puo' partire da qualunque giorno: le chiavi della tabella
+// restano i nomi dei giorni, cambia l'ordine (stessa logica di giorni_dal()
+// in src/service.py). Restituisce gli indici 0..6 in GIORNI_KEY.
+function ordineGiorni(dataInizio) {
+    // getDay() conta da domenica = 0; (giorno + 6) % 7 conta da lunedi' = 0.
+    const inizio = (dataInizio.getDay() + 6) % 7;
+    return [0, 1, 2, 3, 4, 5, 6].map(i => (inizio + i) % 7);
+}
+
+function chiaviInOrdine(dataInizio) {
+    return ordineGiorni(dataInizio).map(i => GIORNI_KEY[i]);
+}
+
+// Spostamento "per posizione": il 1° giorno del menu va sul 1° giorno della
+// nuova data, il 2° sul 2°, e cosi' via. Cosi' la sequenza resta intatta,
+// compresi gli avanzi cucinati il giorno prima di essere mangiati.
+function rimappaGiorno(giorno, daData, aData) {
+    const posizione = chiaviInOrdine(daData).indexOf(giorno);
+    return chiaviInOrdine(aData)[posizione];
+}
+
+function rimappaTabella(tabella, daData, aData) {
+    const nuova = {};
+    for (const giorno of GIORNI_KEY) {
+        nuova[rimappaGiorno(giorno, daData, aData)] = tabella[giorno];
+    }
+    return nuova;
+}
+
+// Stagione proposta per una data: e' solo un suggerimento iniziale.
 function stagionePerData(data) {
     const mese = data.getMonth() + 1;
     if (mese >= 6 && mese <= 9) return "estate";
@@ -94,8 +116,10 @@ function cardPiatto(pasto) {
         const proteina = pasto.proteina ? `<br><em>${escapeHtml(pasto.proteina)}</em>` : "";
         return {
             classi: `manuale ${classeProteina(pasto.proteina)}`,
+            // Scritto a mano, oppure staccato da un piatto poi modificato o
+            // eliminato: in entrambi i casi non corrisponde all'archivio attuale.
             html: `<div><strong>${escapeHtml(pasto.nome)}</strong>${proteina}</div>
-                   <div class="dettagli">✍️ inserito a mano</div>`,
+                   <div class="dettagli">📌 fuori archivio</div>`,
         };
     }
     return {
@@ -105,15 +129,34 @@ function cardPiatto(pasto) {
     };
 }
 
-// Intestazione della tabella settimanale: giorni con la data sotto.
-function intestazioneSettimana(lunedi) {
-    let html = `<tr><th style="width:10%">Pasto</th>`;
-    for (let i = 0; i < 7; i++) {
-        const giorno = new Date(lunedi);
-        giorno.setDate(lunedi.getDate() + i);
-        html += `<th>${GIORNI_NOMI[i]}<br><span style="font-weight:normal; font-size:0.8em">${giorno.getDate()}/${giorno.getMonth() + 1}</span></th>`;
+// Su schermi stretti 8 colonne (pasto + 7 giorni) non stanno: la tabella si
+// "gira", con i giorni sulle righe e pranzo/cena sulle colonne. Stessa soglia
+// della media query in comune.css.
+const VISTA_COMPATTA = window.matchMedia("(max-width: 700px)");
+
+function etichettaGiorno(dataInizio, posizione) {
+    const giorno = new Date(dataInizio);
+    giorno.setDate(dataInizio.getDate() + posizione);
+    const nome = GIORNI_NOMI[ordineGiorni(dataInizio)[posizione]];
+    return `${nome}<br><span class="data-giorno">${giorno.getDate()}/${giorno.getMonth() + 1}</span>`;
+}
+
+// HTML di <thead> e <tbody> della settimana. cella(giorno, momento) restituisce
+// un <td> completo: generatore e storico decidono cosa metterci dentro.
+function tabellaSettimana(dataInizio, cella) {
+    const giorni = chiaviInOrdine(dataInizio);
+    if (VISTA_COMPATTA.matches) {
+        const testa = `<tr><th class="col-giorno">Giorno</th>${MOMENTI.map(m => `<th>${m}</th>`).join("")}</tr>`;
+        const corpo = giorni.map((g, i) =>
+            `<tr><td class="momento">${etichettaGiorno(dataInizio, i)}</td>${MOMENTI.map(m => cella(g, m)).join("")}</tr>`
+        ).join("");
+        return { testa, corpo };
     }
-    return html + "</tr>";
+    const testa = `<tr><th class="col-giorno">Pasto</th>${giorni.map((_, i) => `<th>${etichettaGiorno(dataInizio, i)}</th>`).join("")}</tr>`;
+    const corpo = MOMENTI.map(m =>
+        `<tr><td class="momento">${m.toUpperCase()}</td>${giorni.map(g => cella(g, m)).join("")}</tr>`
+    ).join("");
+    return { testa, corpo };
 }
 
 // --- Interfaccia -------------------------------------------------------------
