@@ -30,6 +30,16 @@ class Giorni_settimana(Enum):
     SABATO = "sabato"
     DOMENICA = "domenica"
 
+class Ruolo(Enum):
+    """Ruolo di un piatto dentro un pasto del menu.
+
+    E' un'informazione del MENU, non dell'archivio: di solito il contorno e'
+    un piatto di tipologia "contorno", ma un pasto scritto a mano non ha una
+    tipologia salvata, e l'utente puo' mettere come contorno cio' che vuole.
+    """
+    PIETANZA = "pietanza"
+    CONTORNO = "contorno"
+
 GIORNI_LAVORATIVI_DEFAULT = list(Giorni_settimana)[:5]
 
 

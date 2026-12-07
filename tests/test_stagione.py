@@ -25,8 +25,10 @@ def test_stagione_compatibile(stagione: str | None, richieste: list[str], atteso
 
 
 def _piatti_del_menu(client: TestClient, corpo: dict[str, object]) -> list[dict[str, object]]:
+    """Le sole pietanze: i contorni ignorano la stagione per scelta (sono tutti "generico")."""
     tabella = client.post("/menu", json=corpo).json()["tabella"]
-    return [p for g in GIORNI for m in ("pranzo", "cena") for p in tabella[g][m]]
+    return [p for g in GIORNI for m in ("pranzo", "cena") for p in tabella[g][m]
+            if p["ruolo"] == "pietanza"]
 
 
 def test_inverno_piu_generico_non_lascia_buchi(client: TestClient, db_popolato: Session) -> None:

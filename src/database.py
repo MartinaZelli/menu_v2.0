@@ -45,6 +45,9 @@ class PastoSalvatoDB(Base):
     # Aggiunta dalla migrazione 0003. Come nome_manuale, vale solo per i pasti
     # senza piatto_id: conserva la proteina di un pasto fuori archivio.
     proteina_manuale = Column(String(50), nullable=True)
+    # Aggiunta dalla migrazione 0004: "pietanza" o "contorno". NULL vale
+    # "pietanza": e' il caso dei menu salvati prima dei contorni.
+    ruolo = Column(String(20), nullable=True)
 
     settimana = relationship("SettimanaDB", back_populates="pasti")
     piatto = relationship("PiattoDB")

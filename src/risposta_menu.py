@@ -3,12 +3,14 @@ from datetime import date
 from pydantic import BaseModel
 
 from src.enums import Giorni_settimana
-from src.piatto import Piatto
+from src.piatto import PiattoNelMenu
 
 
 class Pasti(BaseModel):
-    pranzo : list[Piatto] = []
-    cena : list[Piatto] = []
+    # Liste perche' un pasto puo' avere piu' piatti: oggi pietanza ed
+    # eventuale contorno, distinti dal campo "ruolo".
+    pranzo : list[PiattoNelMenu] = []
+    cena : list[PiattoNelMenu] = []
 
 class Pasti_settimana(BaseModel):
     lunedi: Pasti

@@ -26,7 +26,7 @@ from src.database import Base, MacroDB, PastoSalvatoDB, PiattoDB, SettimanaDB
 from src.migrazioni import configurazione
 
 RADICE = Path(__file__).resolve().parent.parent
-TESTA = "0003"
+TESTA = "0004"
 
 
 @pytest.fixture
@@ -181,3 +181,20 @@ def test_la_0003_aggiunge_la_colonna_senza_toccare_i_pasti_salvati(engine_file: 
     with Session(engine_file) as sessione:
         pasto = sessione.scalars(select(PastoSalvatoDB)).one()
     assert (pasto.nome_manuale, pasto.proteina_manuale) == ("Pizza", None)
+
+
+def test_la_0004_aggiunge_il_ruolo_e_i_vecchi_pasti_restano_pietanze(engine_file: Engine) -> None:
+    """Database alla 0003 con un pasto salvato: dopo la 0004 il ruolo e' NULL (= pietanza)."""
+    _migra(engine_file, "0003")
+    with engine_file.begin() as connessione:
+        connessione.exec_driver_sql(
+            "INSERT INTO settimane (id, data_inizio) VALUES (1, '2026-12-07')")
+        connessione.exec_driver_sql(
+            "INSERT INTO pasti_salvati (settimana_id, giorno, momento, nome_manuale) "
+            "VALUES (1, 'lunedi', 'cena', 'Pizza')")
+
+    _migra(engine_file)
+
+    with Session(engine_file) as sessione:
+        pasto = sessione.scalars(select(PastoSalvatoDB)).one()
+    assert (pasto.nome_manuale, pasto.ruolo) == ("Pizza", None)

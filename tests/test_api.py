@@ -55,8 +55,10 @@ def test_genera_menu_riempie_la_settimana(client: TestClient, db_popolato: Sessi
     tabella = risposta.json()["tabella"]
     giorni = ["lunedi", "martedi", "mercoledi", "giovedi", "venerdi", "sabato", "domenica"]
     assert sorted(tabella) == sorted(giorni)
-    slot = sum(len(tabella[g][m]) for g in giorni for m in ("pranzo", "cena"))
-    assert slot == 14
+    # Una pietanza per ognuno dei 14 slot; i contorni si aggiungono a parte.
+    pietanze = [p for g in giorni for m in ("pranzo", "cena")
+                for p in tabella[g][m] if p["ruolo"] == "pietanza"]
+    assert len(pietanze) == 14
 
 
 def test_genera_menu_rispetta_i_pasti_bloccati(client: TestClient, db_popolato: Session) -> None:

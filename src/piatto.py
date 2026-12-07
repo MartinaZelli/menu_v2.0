@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field, field_validator
 
-from src.enums import Proteina, Stagione, Tipologia
+from src.enums import Proteina, Ruolo, Stagione, Tipologia
 
 
 class PiattoBase(BaseModel):
@@ -42,6 +42,18 @@ class Piatto(PiattoBase):
     """
 
     id: int
+
+
+class PiattoNelMenu(Piatto):
+    """Un piatto collocato in un pasto del menu, con il suo ruolo.
+
+    Classe a parte e non un campo di Piatto: Piatto descrive anche l'archivio
+    (GET /menu/elenco-piatti), dove "ruolo" non avrebbe senso. Il default
+    "pietanza" rende retrocompatibile il JSON: un client che non conosce il
+    campo continua a funzionare.
+    """
+
+    ruolo: Ruolo = Ruolo.PIETANZA
 
 
 class PiattoCreate(PiattoBase):
