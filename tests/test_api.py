@@ -124,11 +124,15 @@ def test_elimina_piatto_inesistente_risponde_404(client: TestClient, db_popolato
     assert client.delete("/menu/elimina-piatto/999999").status_code == 404
 
 
-def test_elimina_piatto_referenziato_risponde_409(client: TestClient, db_popolato: Session) -> None:
-    """Un piatto usato in uno storico non e' cancellabile: e' un conflitto, non un errore interno.
+def test_elimina_piatto_usato_in_un_menu_lo_stacca(
+    client: TestClient, db_popolato: Session,
+) -> None:
+    """Un piatto usato nello storico si elimina, e il menu salvato ne conserva una copia.
 
-    Oggi la violazione di foreign key esce come 500 non gestito.
+    Prima rispondeva 409: la foreign key senza ON DELETE impediva la cancellazione.
     """
+    piatto = db_popolato.get(PiattoDB, 1)
+    nome, proteina = piatto.nome, piatto.proteina
     settimana = SettimanaDB(data_inizio=None)
     db_popolato.add(settimana)
     db_popolato.flush()
@@ -138,8 +142,12 @@ def test_elimina_piatto_referenziato_risponde_409(client: TestClient, db_popolat
 
     risposta = client.delete("/menu/elimina-piatto/1")
 
-    assert risposta.status_code == 409
-    assert db_popolato.query(PiattoDB).filter(PiattoDB.id == 1).count() == 1
+    assert risposta.status_code == 200
+    assert risposta.json()["pasti_staccati"] == 1
+    assert db_popolato.get(PiattoDB, 1) is None
+    pasto = db_popolato.query(PastoSalvatoDB).one()
+    db_popolato.refresh(pasto)
+    assert (pasto.piatto_id, pasto.nome_manuale, pasto.proteina_manuale) == (None, nome, proteina)
 
 
 def test_elimina_piatto_libero_funziona(client: TestClient, db_popolato: Session) -> None:

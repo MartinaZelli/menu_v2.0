@@ -42,6 +42,9 @@ class PastoSalvatoDB(Base):
     momento = Column(String(20))
     piatto_id = Column(Integer, ForeignKey("piatti.id"))
     nome_manuale = Column(String(255), nullable=True)
+    # Aggiunta dalla migrazione 0003. Come nome_manuale, vale solo per i pasti
+    # senza piatto_id: conserva la proteina di un pasto fuori archivio.
+    proteina_manuale = Column(String(50), nullable=True)
 
     settimana = relationship("SettimanaDB", back_populates="pasti")
     piatto = relationship("PiattoDB")

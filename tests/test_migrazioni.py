@@ -26,7 +26,7 @@ from src.database import Base, MacroDB, PastoSalvatoDB, PiattoDB, SettimanaDB
 from src.migrazioni import configurazione
 
 RADICE = Path(__file__).resolve().parent.parent
-TESTA = "0002"
+TESTA = "0003"
 
 
 @pytest.fixture
@@ -159,3 +159,25 @@ def test_il_comando_esce_con_1_se_il_database_non_risponde() -> None:
 
     assert esito.returncode == 1
     assert "Database alla revisione" not in esito.stdout
+
+
+def test_la_0003_aggiunge_la_colonna_senza_toccare_i_pasti_salvati(engine_file: Engine) -> None:
+    """Database fermo alla 0002 (lo stato del cluster con la 1.0.0) con un menu salvato.
+
+    La colonna nuova compare vuota (NULL) e i pasti gia' salvati restano intatti.
+    """
+    _migra(engine_file, "0002")
+    with engine_file.begin() as connessione:
+        connessione.exec_driver_sql(
+            "INSERT INTO settimane (id, data_inizio) VALUES (1, '2026-12-07')")
+        connessione.exec_driver_sql(
+            "INSERT INTO pasti_salvati (settimana_id, giorno, momento, piatto_id, nome_manuale) "
+            "VALUES (1, 'lunedi', 'cena', NULL, 'Pizza')")
+
+    _migra(engine_file)
+
+    colonne = {c["name"] for c in inspect(engine_file).get_columns("pasti_salvati")}
+    assert "proteina_manuale" in colonne
+    with Session(engine_file) as sessione:
+        pasto = sessione.scalars(select(PastoSalvatoDB)).one()
+    assert (pasto.nome_manuale, pasto.proteina_manuale) == ("Pizza", None)

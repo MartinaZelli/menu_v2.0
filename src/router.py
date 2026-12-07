@@ -2,7 +2,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import src.service
@@ -65,32 +65,38 @@ def aggiungi_piatto(piatto: PiattoCreate, db: Session = Depends(get_db)) -> dict
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@router.delete("/elimina-piatto/{id}")
-def elimina_piatto(id: int, db: Session = Depends(get_db)) -> dict[str, str]:
-    try:
-        righe = db.query(PiattoDB).filter(PiattoDB.id == id).delete()
-        # Il valore di ritorno di .delete() veniva ignorato: eliminare un id
-        # inesistente rispondeva 200 {"status": "deleted"} senza aver cancellato
-        # nulla, e il frontend ricaricava una lista identica senza spiegazioni.
-        if righe == 0:
-            db.rollback()
-            raise HTTPException(status_code=404, detail=f"Nessun piatto con id {id}.")
-        db.commit()
-    except IntegrityError as e:
-        # PastoSalvatoDB.piatto_id e' una foreign key senza ON DELETE: un
-        # piatto gia' usato in un menu salvato non e' cancellabile.
-        #
-        # 409 e non 500: non e' un guasto dell'applicazione, e' una richiesta
-        # in conflitto con lo stato attuale dei dati, e il messaggio deve
-        # dirlo in modo comprensibile invece di esporre un errore SQL.
-        db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail=(f"Il piatto {id} compare in uno o piu' menu salvati e non "
-                    f"puo' essere eliminato."),
-        ) from e
+@router.put("/modifica-piatto/{id}")
+def modifica_piatto(id: int, piatto: PiattoCreate,
+                    db: Session = Depends(get_db)) -> dict[str, str | int]:
+    """Modifica un piatto. I menu salvati che lo usano tengono la versione di prima.
 
-    return {"status": "deleted"}
+    "pasti_staccati" dice quanti pasti dello storico sono diventati copie fuori
+    archivio: il frontend lo mostra, perche' e' un effetto che l'utente deve
+    conoscere.
+    """
+    try:
+        staccati = src.service.modifica_piatto(db, id, piatto)
+    except src.service.PiattoDuplicato as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    if staccati is None:
+        raise HTTPException(status_code=404, detail=f"Nessun piatto con id {id}.")
+    return {"status": "updated", "pasti_staccati": staccati}
+
+
+@router.delete("/elimina-piatto/{id}")
+def elimina_piatto(id: int, db: Session = Depends(get_db)) -> dict[str, str | int]:
+    """Elimina un piatto, anche se usato in menu salvati.
+
+    Prima un piatto usato nello storico non era cancellabile (409, per la
+    foreign key pasti_salvati.piatto_id senza ON DELETE). Ora i pasti che lo
+    usano vengono prima staccati e conservano nome e proteina: lo storico non
+    perde nulla e il vincolo non scatta.
+    """
+    staccati = src.service.elimina_piatto(db, id)
+    if staccati is None:
+        raise HTTPException(status_code=404, detail=f"Nessun piatto con id {id}.")
+    return {"status": "deleted", "pasti_staccati": staccati}
 
 
 # Limite al numero di righe per richiesta: dall'interfaccia se ne inseriscono

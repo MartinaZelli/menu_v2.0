@@ -42,7 +42,8 @@ def test_dettaglio_restituisce_gli_stessi_piatti_salvati(
     menu = _salva_menu(client, LUNEDI)
     # Un pasto scritto a mano, come fa l'editor del frontend: id sentinella.
     menu["tabella"]["lunedi"]["cena"] = [{
-        "id": ID_SEGNAPOSTO, "nome": "Pizza dalla nonna", "tempo": 0, "adatto_al_lavoro": False,
+        "id": ID_SEGNAPOSTO, "nome": "Pizza dalla nonna", "proteina": "latticini",
+        "tempo": 0, "adatto_al_lavoro": False,
     }]
     assert client.post("/menu/salva", json=menu).status_code == 200
 
@@ -58,6 +59,7 @@ def test_dettaglio_restituisce_gli_stessi_piatti_salvati(
             assert nomi_letti == nomi_salvati, f"{giorno} {momento}"
     manuale = letto["tabella"]["lunedi"]["cena"][0]
     assert manuale["id"] == ID_SEGNAPOSTO
+    assert manuale["proteina"] == "latticini"  # conservata da proteina_manuale (0003)
 
 
 def test_dettaglio_inesistente_risponde_404(client: TestClient, db_popolato: Session) -> None:
@@ -68,25 +70,26 @@ def test_data_non_valida_risponde_422(client: TestClient, db_popolato: Session) 
     assert client.get("/menu/settimane/non-una-data").status_code == 422
 
 
-def test_elimina_settimana_libera_i_piatti(client: TestClient, db_popolato: Session) -> None:
-    """Dopo l'eliminazione la settimana sparisce e i suoi piatti tornano cancellabili.
-
-    Finche' un piatto compare in un menu salvato la foreign key ne impedisce
-    l'eliminazione (409): cancellare lo storico deve togliere quel blocco.
-    """
-    menu = _salva_menu(client, LUNEDI)
-    piatto_id = menu["tabella"]["martedi"]["pranzo"][0]["id"]
-    assert client.delete(f"/menu/elimina-piatto/{piatto_id}").status_code == 409
+def test_elimina_settimana(client: TestClient, db_popolato: Session) -> None:
+    _salva_menu(client, LUNEDI)
 
     assert client.delete(f"/menu/settimane/{LUNEDI}").status_code == 200
 
     assert client.get(f"/menu/settimane/{LUNEDI}").status_code == 404
     assert db_popolato.query(SettimanaDB).count() == 0
     assert db_popolato.query(PastoSalvatoDB).count() == 0
-    assert client.delete(f"/menu/elimina-piatto/{piatto_id}").status_code == 200
 
 
 def test_elimina_settimana_inesistente_risponde_404(
     client: TestClient, db_popolato: Session,
 ) -> None:
     assert client.delete("/menu/settimane/2020-01-06").status_code == 404
+
+
+def test_settimana_che_parte_di_mercoledi(client: TestClient, db_popolato: Session) -> None:
+    """Il giorno di inizio si ricava dalla data, sia nel generato sia nel salvato."""
+    menu = _salva_menu(client, "2026-12-09")  # mercoledi'
+    assert menu["giorno_inizio_settimana"] == "mercoledì"
+
+    letto = client.get("/menu/settimane/2026-12-09").json()
+    assert letto["giorno_inizio_settimana"] == "mercoledì"

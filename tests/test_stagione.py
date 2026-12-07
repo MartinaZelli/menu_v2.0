@@ -13,10 +13,11 @@ GIORNI = ["lunedi", "martedi", "mercoledi", "giovedi", "venerdi", "sabato", "dom
 @pytest.mark.parametrize(("stagione", "richieste", "atteso"), [
     ("estate", [], True),                 # nessuna richiesta: tutto va bene
     ("inverno", ["inverno"], True),
-    ("generico", ["inverno"], True),      # il generico va bene tutto l'anno
-    (None, ["inverno"], True),            # stagione mancante: non e' un motivo per escludere
-    ("estate", ["inverno"], False),
-    ("mezza stagione", ["inverno"], False),
+    ("generico", ["inverno"], False),     # il generico entra solo se selezionato
+    ("generico", ["inverno", "generico"], True),
+    (None, ["generico"], True),           # stagione mancante = generico
+    (None, ["inverno"], False),
+    ("estate", ["inverno", "generico"], False),
     ("mezza stagione", ["inverno", "mezza stagione"], True),
 ])
 def test_stagione_compatibile(stagione: str | None, richieste: list[str], atteso: bool) -> None:
@@ -28,22 +29,29 @@ def _piatti_del_menu(client: TestClient, corpo: dict[str, object]) -> list[dict[
     return [p for g in GIORNI for m in ("pranzo", "cena") for p in tabella[g][m]]
 
 
-def test_menu_invernale_include_i_generici_e_nessun_piatto_fuori_stagione(
-    client: TestClient, db_popolato: Session,
-) -> None:
-    """Prima del fix, con "inverno" restavano solo 10 piatti e uscivano segnaposto "Manca pesce".
+def test_inverno_piu_generico_non_lascia_buchi(client: TestClient, db_popolato: Session) -> None:
+    """La selezione proposta d'inverno: inverno + generico.
 
     Il dataset ha candidati inverno+generico per ogni proteina, anche adatti al
-    lavoro: con i filtri corretti non deve comparire alcun segnaposto. Si
-    provano piu' semi perche' la generazione e' casuale.
+    lavoro: non deve comparire alcun segnaposto "Manca ...". Si provano piu'
+    semi perche' la generazione e' casuale.
     """
     stagioni_viste: set[str] = set()
     for seme in range(20):
         random.seed(seme)
-        piatti = _piatti_del_menu(client, {"stagioni": ["inverno"]})
+        piatti = _piatti_del_menu(client, {"stagioni": ["inverno", "generico"]})
 
         assert all(p["id"] != ID_SEGNAPOSTO for p in piatti), f"segnaposto con seme {seme}"
         stagioni_viste.update(str(p["stagione"]) for p in piatti)
 
     assert stagioni_viste <= {"inverno", "generico"}
     assert "generico" in stagioni_viste
+
+
+def test_solo_inverno_esclude_i_generici(client: TestClient, db_popolato: Session) -> None:
+    """Togliendo "generico" restano solo i piatti invernali (e i segnaposto dove mancano)."""
+    for seme in range(5):
+        random.seed(seme)
+        piatti = _piatti_del_menu(client, {"stagioni": ["inverno"]})
+        veri = [p for p in piatti if p["id"] != ID_SEGNAPOSTO]
+        assert all(p["stagione"] == "inverno" for p in veri)
