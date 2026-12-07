@@ -31,18 +31,22 @@ staticamente dalla stessa applicazione. Nessun build step per il frontend.
 │   ├── migrazioni.py        # python3 -m src.migrazioni: applica le migrazioni Alembic
 │   ├── migrations/          # ambiente Alembic e revisioni (schema + dati iniziali)
 │   ├── database.py          # modelli ORM SQLAlchemy + get_db() + init_db()
-│   ├── enums.py             # Proteina, Stagione, Tipologia, Giorni_settimana
+│   ├── enums.py             # Proteina, Stagione, Tipologia, Ruolo, Giorni_settimana
 │   ├── health.py            # sonde /health/live e /health/ready
-│   ├── piatto.py            # modello Pydantic Piatto
+│   ├── piatto.py            # Piatto, PiattoNelMenu (+ ruolo), PiattoCreate
 │   ├── piatto_manuale.py    # modello Pydantic PiattoManuale (pasto bloccato)
 │   ├── richiesta_menu.py    # modello Pydantic Richiesta (body di POST /menu)
 │   ├── risposta_menu.py     # modelli Pydantic Pasti / Pasti_settimana / Risposta
 │   ├── router.py            # endpoint FastAPI
-│   └── service.py           # logica di generazione e salvataggio del menù
+│   ├── service.py           # generazione, contorni, storico, piatti
+│   └── statici.py           # StaticFiles con Cache-Control: no-cache
 ├── tests/                   # pytest su SQLite in memoria
 └── static/
+    ├── comune.js            # codice condiviso: escape, date locali, schede, navigazione
+    ├── comune.css           # stile condiviso, compresa la vista smartphone
     ├── index.html           # generatore di menù
-    └── piatti.html          # gestione anagrafica piatti
+    ├── piatti.html          # gestione anagrafica piatti
+    └── storico.html         # menù salvati
 ```
 
 ⚠️ `popola_db.py` e `data_piatti.py` stanno nella **radice** del repo, non in
@@ -71,8 +75,14 @@ sé, che va lanciato prima o indipendentemente.
 ```python
 app.include_router(health.router)                                   # PRIMA
 app.include_router(router.router)                                   # PRIMA
-app.mount("/", StaticFiles(directory="static", html=True), ...)     # POI
+app.mount("/", StaticFilesRiconvalidati(directory="static", html=True), ...)  # POI
 ```
+
+`StaticFilesRiconvalidati` ([src/statici.py](src/statici.py)) aggiunge
+`Cache-Control: no-cache`. Senza, il browser applica la freschezza euristica e
+dopo un rilascio continua a mostrare per giorni le pagine vecchie. `no-cache`
+non vieta la cache: obbliga a riconvalidare con l'ETag, e se il file non è
+cambiato il server risponde `304` senza corpo.
 
 L'ordine è vincolante. Starlette valuta le rotte nell'ordine di registrazione e
 un mount su `/` corrisponde a **qualunque** percorso: registrato prima dei
@@ -140,7 +150,10 @@ le forme.
 ## Logica di generazione del menù
 
 `genera_menu_ordinato()` in `src/service.py` riempie **14 slot** (7 giorni × pranzo
-e cena) in cinque passaggi:
+e cena). La settimana parte dal giorno di `data_inizio_settimana`, non per forza
+di lunedì: `giorni_dal()` ruota l'ordine dei giorni, e tutti i passaggi seguono
+l'ordine reale (conta per gli avanzi, che si cucinano il giorno prima). Prima le
+**pietanze**, in cinque passaggi:
 
 1. **Lettura dei vincoli** — legge dalla tabella `macro` le frequenze settimanali
    desiderate per ogni proteina.
@@ -150,16 +163,43 @@ e cena) in cinque passaggi:
 3. **Costruzione del pool** — `genera_pool_proteine_dinamico()` produce una lista di
    proteine lunga quanto i posti liberi, ripetendo ciascuna secondo la sua frequenza
    e completando a caso se non basta. La lista viene mescolata.
-4. **Pranzi lavorativi, a ritroso** — cicla dal venerdì al lunedì (indici 4→0) e per
-   ogni pranzo ancora vuoto sceglie una proteina dal pool, poi un piatto che
-   soddisfi tutti i filtri: proteina, stagione richiesta, `tempo <= tempo_massimo` e
-   `adatto_al_lavoro == True`.
+4. **Pranzi lavorativi, a ritroso** — cicla sui giorni lavorativi dall'ultimo al
+   primo, nell'ordine della settimana, e per ogni pranzo ancora vuoto sceglie una
+   proteina dal pool, poi un piatto che soddisfi tutti i filtri: proteina,
+   stagione, `tempo <= tempo_massimo` e `adatto_al_lavoro == True`. I contorni
+   sono esclusi dalle pietanze.
    Con probabilità **0.60** lo stesso piatto viene ripetuto nel giorno precedente
    (prima si tenta il pranzo, altrimenti la cena): è la logica degli avanzi, e il
    verso all'indietro serve proprio perché l'avanzo si cucina *prima* di essere
    consumato.
 5. **Riempimento degli slot restanti** — stessa selezione, ma `adatto_al_lavoro` è
    richiesto solo se lo slot è un pranzo in un giorno lavorativo.
+
+**Stagioni.** Passano i piatti delle stagioni selezionate; `generico` è una
+stagione come le altre, proposta di default dal frontend ma che si può togliere.
+Un piatto con stagione NULL conta come `generico`.
+
+### Contorni
+
+Dopo le pietanze, un secondo passaggio aggiunge i contorni:
+
+- li ricevono i **primi** e i **secondi**; il **piatto unico** no, e nemmeno i
+  segnaposto e i pasti scritti a mano (l'utente può aggiungerne uno);
+- `abbina_contorni()` (funzione pura, testata a parte) raggruppa gli slot **a
+  coppie**, perché un contorno si prepara una volta e si mangia due: prima le
+  coppie degli avanzi (il contorno segue la pietanza ripetuta), poi ogni slot
+  cerca un compagno vicino — lo slot dopo (pranzo + cena, o cena + pranzo del
+  giorno dopo), altrimenti due slot dopo (pranzo + pranzo, cena + cena). Mai più
+  di due slot per gruppo;
+- `scegli_contorni()` assegna a ogni gruppo un contorno diverso finché ce ne
+  sono. I contorni **ignorano la stagione** (nel dataset sono tutti `generico`)
+  e il **tempo massimo vale per il contorno da solo**;
+- pietanza e contorno si bloccano separatamente (`PiattoManuale.ruolo`), e
+  `Richiesta.senza_contorno` elenca i pasti in cui l'utente ha scelto "nessun
+  contorno".
+
+Nella risposta ogni pasto è una lista di `PiattoNelMenu` (un `Piatto` più
+`ruolo: pietanza | contorno`): prima la pietanza, poi l'eventuale contorno.
 
 ### Il piatto sentinella `id=999`
 
@@ -171,7 +211,8 @@ Piatto(id=999, nome=f"Manca {prot_scelta}", tempo=0, adatto_al_lavoro=False)
 ```
 
 Non è un piatto reale. `salva_menu_settimanale()` lo riconosce e lo persiste come
-`nome_manuale` con `piatto_id = None`. Qualunque nuovo codice che manipoli i piatti
+`nome_manuale` + `proteina_manuale` con `piatto_id = None`. Lo stesso id hanno i
+pasti scritti a mano e i "Manca contorno". Qualunque nuovo codice che manipoli i piatti
 deve gestire questo valore magico — non c'è nulla, oltre all'id, che lo distingua.
 
 ### Salvataggio
@@ -179,7 +220,17 @@ deve gestire questo valore magico — non c'è nulla, oltre all'id, che lo disti
 `POST /menu/salva` fa un **upsert per `data_inizio`**: se esiste già una settimana
 con quella data, i suoi `pasti_salvati` vengono **cancellati e riscritti**. Salvare
 due volte la stessa settimana non duplica i record, ma sovrascrive il contenuto
-precedente senza chiedere conferma.
+precedente (il frontend chiede conferma se la data appartiene a un altro menù).
+Ogni riga salva anche il `ruolo` (pietanza o contorno).
+
+### Modifica ed eliminazione dei piatti: il "distacco"
+
+Un menù salvato è un documento storico: deve mostrare i piatti com'erano.
+Prima di modificare o eliminare un piatto, `_stacca_dai_menu_salvati()` trasforma
+i pasti che lo usano in copie fuori archivio (`piatto_id = NULL`, nome e
+proteina copiati in `nome_manuale` e `proteina_manuale`). Per questo eliminare
+un piatto usato in un menù **non dà più 409**: la foreign key non scatta, perché
+nessuna riga lo referenzia più.
 
 ---
 
@@ -190,10 +241,15 @@ Tutti gli endpoint sono sotto il prefisso `/menu`.
 | Metodo | Percorso | Descrizione |
 |---|---|---|
 | `POST` | `/menu` | genera un menù dai vincoli passati nel body (`Richiesta`) |
-| `POST` | `/menu/salva` | salva il menù generato nello storico |
+| `POST` | `/menu/salva` | salva il menù generato nello storico (upsert per data) |
+| `GET` | `/menu/settimane` | menù salvati, dal più recente, con il numero di pasti |
+| `GET` | `/menu/settimane/{data}` | un menù salvato, nella stessa forma di `POST /menu` (404 se non c'è) |
+| `DELETE` | `/menu/settimane/{data}` | elimina un menù salvato (404 se non c'è) |
 | `GET` | `/menu/elenco-piatti` | elenco completo dei piatti |
 | `POST` | `/menu/aggiungi-piatto` | inserisce un piatto in anagrafica |
-| `DELETE` | `/menu/elimina-piatto/{id}` | rimuove un piatto (404 se non esiste, 409 se è usato in un menù) |
+| `POST` | `/menu/aggiungi-piatti` | inserisce da 1 a 100 piatti in una transazione: 422 per riga non valida, 409 con gli indici dei duplicati `(nome, proteina)` |
+| `PUT` | `/menu/modifica-piatto/{id}` | modifica un piatto; i menù salvati tengono la versione precedente (404, 409 se duplicato) |
+| `DELETE` | `/menu/elimina-piatto/{id}` | rimuove un piatto, staccandolo dai menù salvati (404 se non esiste) |
 
 Fuori dal prefisso, per le sonde di Kubernetes:
 
@@ -203,7 +259,12 @@ Fuori dal prefisso, per le sonde di Kubernetes:
 | `GET` | `/health/ready` | il processo *e* il database rispondono (`SELECT 1`). 503 se no |
 
 Il frontend è montato sulla radice `/` con `StaticFiles(..., html=True)`, quindi
-`http://host:porta/` serve `index.html` e `/piatti.html` la pagina di anagrafica.
+`http://host:porta/` serve `index.html`, `/piatti.html` la pagina di anagrafica e
+`/storico.html` i menù salvati. `index.html?settimana=AAAA-MM-GG` apre un menù
+salvato nel generatore; con `&data=AAAA-MM-GG` lo sposta su un'altra data
+(per posizione: il primo giorno del menù diventa il giorno scelto) e salvandolo
+se ne crea una copia. Sotto i 700px di larghezza le pagine passano alla vista
+smartphone (settimana con i giorni sulle righe, tabelle a schede).
 
 Documentazione interattiva generata da FastAPI: `/docs`.
 
@@ -305,14 +366,15 @@ WARN[0000] The "HOST_IP" variable is not set. Defaulting to a blank string.
 
 ## Schema del database
 
-Quattro tabelle, create da `Base.metadata.create_all()` dentro `popola_db.py`:
+Quattro tabelle, create da `Base.metadata.create_all()` dentro `popola_db.py`
+oppure dalle migrazioni Alembic:
 
 | Tabella | Contenuto |
 |---|---|
 | `piatti` | anagrafica dei piatti (166 record dal dataset) |
 | `macro` | frequenze settimanali desiderate per proteina (6 record) |
 | `settimane` | una riga per settimana salvata, chiave `data_inizio` (unique) |
-| `pasti_salvati` | i singoli pasti, con FK verso `settimane` e `piatti` |
+| `pasti_salvati` | i singoli piatti dei pasti, con FK verso `settimane` e `piatti`; `ruolo` (pietanza/contorno) e, per i pasti fuori archivio, `nome_manuale` e `proteina_manuale` |
 
 Le frequenze in `macro`, definite in `popola_db.py`, sommano a 18 su 14 slot
 settimanali: il pool viene troncato ai posti disponibili, quindi non tutte le
@@ -385,8 +447,9 @@ i quali i test sembrerebbero funzionare senza verificare nulla:
   da quello del test.
 - **`PRAGMA foreign_keys=ON`** — SQLite **non applica le foreign key** se non
   glielo si chiede, a ogni connessione. Senza, il test «eliminare un piatto
-  referenziato deve dare 409» passerebbe in verde anche con la correzione
-  assente: un test che non può fallire non è un test.
+  usato in un menù lo stacca» passerebbe in verde anche senza il distacco,
+  che è proprio ciò che evita la violazione: un test che non può fallire non
+  è un test.
 
 **Cosa SQLite non cattura:** `VARCHAR` troppo corti, differenze di collation
 (MySQL è case-insensitive di default, SQLite no) e soprattutto gli errori
@@ -441,6 +504,9 @@ Le migrazioni in `src/migrations/versions/` invece:
 - `0001` crea solo le tabelle mancanti;
 - `0002` inserisce solo i piatti e le macro mancanti (copia congelata del
   dataset al 2026-12-06), senza aggiornare né cancellare;
+- `0003` aggiunge `pasti_salvati.proteina_manuale` e `0004`
+  `pasti_salvati.ruolo`: colonne NULLABLE, compatibili con la versione
+  precedente, aggiunte solo se mancano;
 - Alembic registra in `alembic_version` cosa è già applicato: rieseguirle
   (a ogni riavvio del pod) non fa nulla.
 
@@ -542,6 +608,11 @@ precedente, e perché i test che li coprono non vanno rimossi.
 | Assenza di `/health` | Probe Kubernetes non configurabili | `/health/live` e `/health/ready` |
 | Configurazione duplicata | Due copie da tenere allineate a mano, con default sbagliati e invisibili | `src/config.py` + diagnostica all'avvio |
 | Blocchi persi al salvataggio | L'utente bloccava un piatto, lo vedeva col lucchetto, salvava, e nel database finiva quello vecchio | i blocchi vengono fusi nel payload |
+| Filtro stagione | Con "inverno" restavano 10 piatti su 166 e uscivano segnaposto "Manca pesce"; "mezza stagione" non selezionabile | stagioni a scelta multipla, `generico` compreso |
+| Data in UTC nel frontend | `toISOString()`: tra mezzanotte e l'una il giorno risultava quello prima | date in ora locale (`comune.js`) |
+| Nomi dei piatti in `innerHTML` senza escape | Un nome con `<` rompeva la pagina (ed era un'iniezione di HTML) | `escapeHtml()` su ogni valore |
+| Pagine vecchie dopo un rilascio | Nessun `Cache-Control`: il browser teneva le pagine per giorni | `Cache-Control: no-cache` sui file statici |
+| Errori del server ignorati dal generatore | Un 422 svuotava la tabella senza spiegazioni | messaggio d'errore, tabella intatta |
 
 ## Ancora aperti
 
@@ -556,8 +627,11 @@ altrimenti qualunque sito può chiamare queste API dal browser di un utente.
 
 ### Nessuna autenticazione
 
-`DELETE /menu/elimina-piatto/{id}` è aperto a chiunque raggiunga la porta 8000, e
-in Kubernetes il Service è un `NodePort` su 30080.
+L'applicazione non ha autenticazione: scrittura, modifica ed eliminazione sono
+aperte a chiunque la raggiunga (nel lab Kubernetes il Service è un `NodePort`
+su 30080). Nel cluster homelab l'accesso è protetto **davanti** all'app, con
+un Middleware `basicAuth` di Traefik sull'Ingress: è il cluster a decidere chi
+entra, come per le altre applicazioni.
 
 ### Dipendenze fissate
 
@@ -631,13 +705,20 @@ finisce fra gli obsoleti.
 - [x] Test automatici (pytest su SQLite in memoria) e linter (ruff)
 - [x] Configurazione del database in un punto solo, con diagnostica all'avvio
 - [x] Attesa del database allungata e resa configurabile
+- [x] Storico dei menù: elenco, dettaglio, modifica, copia su un'altra data, eliminazione
+- [x] Inserimento di più piatti insieme; modifica dei piatti con distacco dallo storico
+- [x] Filtri dell'elenco piatti (ricerca, proteina, stagione, tipologia, ordinamento)
+- [x] Stagioni a scelta multipla, settimana da qualunque giorno
+- [x] Contorni nel menù, separati dalla pietanza e abbinati a coppie
+- [x] Vista smartphone
 
 ## Da fare
 
 - [ ] Dockerfile multi-stage e utente non-root
 - [x] Versioni fissate in `requirements.txt`
 - [ ] Restringere CORS
-- [ ] Autenticazione sugli endpoint di scrittura
+- [ ] Autenticazione nell'applicazione (nel cluster homelab c'è il `basicAuth` di Traefik)
+- [ ] Stagione dei contorni nel dataset (oggi tutti `generico`, quindi la ignorano)
 - [ ] Sostituire il sentinella `id=999` con un flag esplicito
 - [ ] Preservare i piatti aggiunti dall'interfaccia fra un popolamento e l'altro
   (risolto nel cluster con le migrazioni; `popola_db.py` li cancella ancora)
@@ -651,6 +732,8 @@ Da fare **a mano**, nei rispettivi repo — la traccia completa è in `NOTE_LAB.
 
 - [ ] Kubernetes: `readinessProbe` e `livenessProbe` in `20-web-deployment.yaml`
 - [ ] Ansible: `LB_CHECK_PATH` da `/piatti.html` a `/health/ready`
+- [ ] Prima di aggiornare l'immagine: le colonne `proteina_manuale` e `ruolo`
+  (migrazioni 0003/0004), che `popola_db.py` non aggiunge a un database esistente
 - [ ] Attenzione: senza `imagePullPolicy` i nodi tengono `:v2` in cache, e il
   ruolo Ansible gira con `build: policy` — in entrambi i casi il codice nuovo
   può non arrivare mai, senza alcun errore

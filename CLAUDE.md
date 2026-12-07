@@ -85,10 +85,21 @@ due repo.
 FastAPI + SQLAlchemy (ORM) + MySQL, frontend HTML/JS vanilla servito dalla stessa
 applicazione. Nessun template engine, nessun build step per il frontend.
 
+**Frontend:** tre pagine (`index.html` generatore, `piatti.html` archivio,
+`storico.html` menu salvati) e il codice condiviso in `static/comune.js` +
+`static/comune.css` (script normale, non modulo ES: le funzioni sono globali).
+Ogni valore dal database che finisce in `innerHTML` passa da `escapeHtml()`;
+le date si calcolano in ora locale, mai con `toISOString()`. Sotto i 700px
+(`VISTA_COMPATTA`) la settimana si disegna con i giorni sulle righe. I file
+statici escono con `Cache-Control: no-cache` ([src/statici.py](src/statici.py)):
+senza, dopo un rilascio i browser tengono per giorni le pagine vecchie.
+
 **Flusso di generazione:** `static/index.html` → `POST /menu` →
 [router.py](src/router.py) valida il body come `Richiesta` → [service.py](src/service.py)
 `genera_menu_ordinato(db, richiesta)` → `Risposta` → il frontend può inviarlo a
-`POST /menu/salva`.
+`POST /menu/salva`. Lo storico (`/menu/settimane`, `/menu/settimane/{data}`)
+restituisce la **stessa forma** `Risposta`, così il frontend la disegna e la
+risalva con lo stesso codice.
 
 **Sessioni del database.** Gli endpoint ricevono la sessione con
 `Depends(get_db)` ([src/database.py](src/database.py)) e i service la ricevono
@@ -105,7 +116,8 @@ dall'ambiente o da un default, con la password mascherata.
 - ORM in [src/database.py](src/database.py): `PiattoDB`, `MacroDB`,
   `SettimanaDB`, `PastoSalvatoDB`
 - Pydantic in [src/piatto.py](src/piatto.py) (`PiattoBase` → `Piatto` con id,
-  `PiattoCreate` senza), [src/richiesta_menu.py](src/richiesta_menu.py),
+  `PiattoNelMenu` = `Piatto` + `ruolo`, `PiattoCreate` senza id, con nome non
+  vuoto e tempo ≥ 0), [src/richiesta_menu.py](src/richiesta_menu.py),
   [src/risposta_menu.py](src/risposta_menu.py)
 
 ⚠️ **Aggiungere una colonna a un modello ORM è la modifica più pericolosa del
@@ -120,8 +132,14 @@ resterebbe verde perché controlla un file statico. Serve una migrazione esplici
   dall'interfaccia;
 - `python3 -m src.migrazioni` (cluster homelab): Alembic,
   [src/migrations/versions/](src/migrations/versions/). La `0001` crea solo le
-  tabelle mancanti e la `0002` inserisce solo i piatti mancanti per
-  `(nome, proteina)`: **adottano** anche un database creato da `popola_db.py`.
+  tabelle mancanti, la `0002` inserisce solo i piatti mancanti per
+  `(nome, proteina)`, la `0003` e la `0004` aggiungono
+  `pasti_salvati.proteina_manuale` e `pasti_salvati.ruolo` solo se mancano:
+  **adottano** anche un database creato da `popola_db.py`.
+
+⚠️ `popola_db.py` non aggiunge colonne a un database esistente: i lab che
+aggiornano l'immagine devono applicare la `0003`/`0004` (vedi `NOTE_LAB.md`,
+punto 8).
 
 Ogni modifica a un modello ORM richiede una **nuova revisione** in
 `src/migrations/versions/`: `test_lo_schema_delle_migrazioni_coincide_con_i_modelli_orm`
@@ -141,20 +159,33 @@ rompe silenziosamente il matching finché i record non vengono riscritti.
 `Giorni_settimana` li usa **con** l'accento (`lunedì`). `service.py` normalizza
 con `.replace("ì", "i")`. Rispettare entrambe le convenzioni.
 
-**Algoritmo di generazione** (`genera_menu_ordinato`), 14 slot:
-1. legge da `macro` le frequenze per proteina e le decrementa in base ai
-   `pasti_bloccati`;
+**Algoritmo di generazione** (`genera_menu_ordinato`), 14 slot. La settimana
+parte dal giorno di `data_inizio_settimana` (`giorni_dal()` ruota l'ordine) e
+ogni passaggio segue l'ordine reale. Pietanze (`_scegli_pietanze`):
+1. legge da `macro` le frequenze per proteina e le decrementa in base alle
+   pietanze bloccate (i contorni bloccati non contano);
 2. costruisce un pool di proteine lungo quanto i posti liberi;
-3. riempie **a ritroso** i pranzi lavorativi (indici 4→0) filtrando per
-   proteina, stagione, `tempo <= tempo_massimo` e `adatto_al_lavoro`; con
-   probabilità 0.60 ripete il piatto nel giorno precedente (avanzi — il verso
-   all'indietro serve perché l'avanzo si cucina *prima* di essere consumato);
+3. riempie **a ritroso** i pranzi dei giorni lavorativi filtrando per
+   proteina, stagione (`stagione_compatibile`: solo le stagioni scelte,
+   `generico` compreso; NULL = generico), `tempo <= tempo_massimo` e
+   `adatto_al_lavoro`, escludendo i contorni; con probabilità 0.60 ripete il
+   piatto nel giorno precedente (avanzi — il verso all'indietro serve perché
+   l'avanzo si cucina *prima* di essere consumato) e registra la coppia;
 4. riempie gli slot restanti; se nessun candidato passa i filtri inserisce un
    segnaposto con **`id=999`** e nome `"Manca <proteina>"`.
 
+Contorni, dopo le pietanze: li ricevono primi e secondi (`vuole_contorno`),
+tranne gli slot con un contorno bloccato o in `Richiesta.senza_contorno`.
+`abbina_contorni()` (pura) li raggruppa a coppie — prima gli avanzi, poi lo
+slot dopo, poi due slot dopo; mai più di due — e `scegli_contorni()` dà a
+ogni coppia un contorno diverso. I contorni **ignorano la stagione** e il
+tempo massimo vale per il contorno da solo. Nella risposta ogni pasto è
+`[pietanza, contorno?]` di `PiattoNelMenu` con il campo `ruolo`.
+
 `id=999` è un valore sentinella: `salva_menu_settimanale()` lo salva come
-`nome_manuale` con `piatto_id=None`. Ogni codice che manipola i piatti deve
-gestirlo.
+`nome_manuale` + `proteina_manuale` con `piatto_id=None`, e lo storico lo
+rilegge come segnaposto. Vale per i "Manca …", i pasti scritti a mano e i
+piatti staccati. Ogni codice che manipola i piatti deve gestirlo.
 
 **Sonde:** `/health/live` (non tocca il DB) e `/health/ready` (`SELECT 1`, 503 se
 fallisce), registrate in [src/health.py](src/health.py). In
@@ -163,7 +194,16 @@ fallisce), registrate in [src/health.py](src/health.py). In
 alcun errore in avvio.
 
 **Persistenza:** salvare una settimana già presente **cancella e riscrive** i
-suoi `pasti_salvati` (upsert per `data_inizio`).
+suoi `pasti_salvati` (upsert per `data_inizio`). Una riga per piatto, con
+`ruolo` (NULL = pietanza: righe scritte prima della 0004). L'elenco dello
+storico conta gli **slot** distinti, non le righe.
+
+**Distacco:** prima di modificare o eliminare un piatto,
+`_stacca_dai_menu_salvati()` converte i pasti che lo usano in copie fuori
+archivio (`piatto_id=NULL`, nome e proteina copiati). Lo storico resta com'era
+e la foreign key `pasti_salvati.piatto_id` (senza `ON DELETE`) non scatta:
+eliminare un piatto usato **non** risponde più 409. Una modifica che non
+cambia nessun campo non stacca nulla.
 
 ## Vincoli operativi
 
