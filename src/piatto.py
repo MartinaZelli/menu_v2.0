@@ -1,5 +1,4 @@
-
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from src.enums import Proteina, Stagione, Tipologia
 
@@ -56,3 +55,22 @@ class PiattoCreate(PiattoBase):
     "id" non riceve errori: la modifica e' retrocompatibile e non richiede di
     aggiornare frontend e backend insieme.
     """
+
+    # Vincoli solo in creazione, non in PiattoBase: Piatto serve anche a
+    # leggere le righe gia' presenti, e una riga storica "imperfetta" non deve
+    # far fallire l'intero /menu/elenco-piatti.
+    tempo: int = Field(ge=0)
+
+    @field_validator("nome")
+    @classmethod
+    def nome_non_vuoto(cls, valore: str) -> str:
+        """Toglie gli spazi ai bordi e rifiuta un nome vuoto.
+
+        Con l'inserimento a righe multiple, una riga lasciata vuota per
+        distrazione e' il caso piu' frequente: meglio un 422 sulla riga giusta
+        che un piatto senza nome in archivio.
+        """
+        pulito = valore.strip()
+        if not pulito:
+            raise ValueError("il nome non puo' essere vuoto")
+        return pulito

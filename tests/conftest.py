@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import main
+from data_piatti import PIATTI_DATA
+from popola_db import MACRO_DESIDERATE, sincronizza
 from src.database import Base, get_db
 
 
@@ -59,6 +61,13 @@ def db(engine: Engine) -> Iterator[Session]:
         yield sessione
     finally:
         sessione.close()
+
+
+@pytest.fixture
+def db_popolato(db: Session) -> Session:
+    """Database con il dataset completo: 166 piatti e le frequenze per proteina."""
+    sincronizza(db, PIATTI_DATA, MACRO_DESIDERATE)
+    return db
 
 
 @pytest.fixture

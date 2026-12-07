@@ -1,6 +1,8 @@
+from datetime import date
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.exc import IntegrityError
+from fastapi import APIRouter, Body, Depends, HTTPException
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import src.service
@@ -8,7 +10,7 @@ from src.database import PiattoDB, get_db
 from src.enums import valore_enum
 from src.piatto import Piatto, PiattoCreate
 from src.richiesta_menu import Richiesta
-from src.risposta_menu import Risposta
+from src.risposta_menu import Risposta, SettimanaRiepilogo
 
 router = APIRouter(
     prefix="/menu",
@@ -88,4 +90,60 @@ def elimina_piatto(id: int, db: Session = Depends(get_db)) -> dict[str, str]:
                     f"puo' essere eliminato."),
         ) from e
 
+    return {"status": "deleted"}
+
+
+# Limite al numero di righe per richiesta: dall'interfaccia se ne inseriscono
+# poche alla volta, e un tetto impedisce che un body enorme tenga occupata una
+# transazione (e la memoria) per un tempo arbitrario.
+MAX_PIATTI_PER_BATCH = 100
+
+
+@router.post("/aggiungi-piatti")
+def aggiungi_piatti(
+    piatti: Annotated[list[PiattoCreate], Body(min_length=1, max_length=MAX_PIATTI_PER_BATCH)],
+    db: Session = Depends(get_db),
+) -> dict[str, str | int]:
+    """Inserisce piu' piatti in una sola transazione: tutti o nessuno.
+
+    - riga non valida: 422 di Pydantic, con l'indice della riga in "loc";
+    - (nome, proteina) ripetuto nel batch o gia' in archivio: 409 con gli
+      indici delle righe in conflitto, cosi' il frontend le evidenzia.
+    """
+    try:
+        inseriti = src.service.aggiungi_piatti(db, piatti)
+    except src.service.PiattiDuplicati as e:
+        raise HTTPException(
+            status_code=409,
+            detail={"messaggio": "Alcuni piatti esistono gia' o sono ripetuti.",
+                    "righe": e.indici},
+        ) from e
+    except SQLAlchemyError as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Errore nel salvataggio dei piatti") from e
+    return {"status": "success", "inseriti": inseriti}
+
+
+# --- Storico dei menu salvati -------------------------------------------------
+# La settimana e' identificata dalla data del suo lunedi' e non dall'id interno:
+# e' unica nel database (data_inizio e' UNIQUE), si legge in un URL e permette
+# al frontend di linkare una settimana senza conoscere gli id.
+
+@router.get("/settimane")
+def elenco_settimane(db: Session = Depends(get_db)) -> list[SettimanaRiepilogo]:
+    return src.service.elenca_settimane(db)
+
+
+@router.get("/settimane/{data_inizio}")
+def dettaglio_settimana(data_inizio: date, db: Session = Depends(get_db)) -> Risposta:
+    risposta = src.service.leggi_settimana(db, data_inizio)
+    if risposta is None:
+        raise HTTPException(status_code=404, detail=f"Nessun menu salvato per il {data_inizio}.")
+    return risposta
+
+
+@router.delete("/settimane/{data_inizio}")
+def elimina_settimana(data_inizio: date, db: Session = Depends(get_db)) -> dict[str, str]:
+    if not src.service.elimina_settimana(db, data_inizio):
+        raise HTTPException(status_code=404, detail=f"Nessun menu salvato per il {data_inizio}.")
     return {"status": "deleted"}

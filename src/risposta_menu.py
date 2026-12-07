@@ -24,3 +24,10 @@ class Risposta(BaseModel):
     data_inizio_settimana : date
     tabella : Pasti_settimana
                   
+
+
+class SettimanaRiepilogo(BaseModel):
+    """Una riga dell'elenco dei menu salvati: basta a sceglierne uno da aprire."""
+
+    data_inizio: date
+    pasti: int

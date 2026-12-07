@@ -6,20 +6,10 @@ cose oggi rotte, e falliscono finche' la correzione non arriva.
 """
 import random
 
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from data_piatti import PIATTI_DATA
-from popola_db import MACRO_DESIDERATE, sincronizza
 from src.database import PastoSalvatoDB, PiattoDB, SettimanaDB
-
-
-@pytest.fixture
-def db_popolato(db: Session) -> Session:
-    sincronizza(db, PIATTI_DATA, MACRO_DESIDERATE)
-    return db
-
 
 # --- Vincoli dei due laboratori: se cadono questi, cade il deploy -----------
 
