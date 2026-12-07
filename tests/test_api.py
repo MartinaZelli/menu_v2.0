@@ -151,3 +151,13 @@ def test_le_nuove_risorse_statiche_sono_servite(client: TestClient) -> None:
     """Storico e file condivisi: se mancano, le pagine restano senza stile e senza JS."""
     for percorso in ("/storico.html", "/comune.js", "/comune.css"):
         assert client.get(percorso).status_code == 200, percorso
+
+
+def test_i_file_statici_vanno_riconvalidati(client: TestClient) -> None:
+    """Senza Cache-Control il browser tiene le pagine vecchie anche dopo un rilascio."""
+    risposta = client.get("/index.html")
+    assert risposta.headers["cache-control"] == "no-cache"
+
+    # La riconvalida costa poco: con l'ETag giusto il server risponde 304 senza corpo.
+    ripetuta = client.get("/index.html", headers={"If-None-Match": risposta.headers["etag"]})
+    assert ripetuta.status_code == 304

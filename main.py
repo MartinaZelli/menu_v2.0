@@ -1,10 +1,10 @@
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from src import health, router
 from src.config import CONFIG, stampa_diagnostica, verifica_o_esci
+from src.statici import StaticFilesRiconvalidati
 
 app = FastAPI()
 app.add_middleware(
@@ -22,7 +22,8 @@ app.add_middleware(
 # non esiste piu'.
 app.include_router(health.router)
 app.include_router(router.router)
-app.mount("/", StaticFiles(directory="static", html=True), name="static")
+# StaticFilesRiconvalidati e non StaticFiles: vedi src/statici.py (cache dopo i rilasci).
+app.mount("/", StaticFilesRiconvalidati(directory="static", html=True), name="static")
 
 def main() -> None:
     # La diagnostica sta qui e non a livello di modulo perche' verifica_o_esci
