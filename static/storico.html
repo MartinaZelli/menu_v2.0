@@ -94,12 +94,14 @@
         function cellaSolaLettura(tabella) {
             return (giorno, momento) => {
                 const pasti = tabella[giorno][momento];
-                // Uno slot puo' contenere piu' piatti: si mostrano tutti.
-                const cards = (pasti.length ? pasti : [null]).map(p => {
+                // Uno slot ha la pietanza e di solito un contorno: prima la
+                // pietanza, poi il resto, nell'ordine salvato.
+                const ordinati = [...pasti].sort((a, b) => (ruoloDi(a) === "contorno") - (ruoloDi(b) === "contorno"));
+                const cards = (ordinati.length ? ordinati : [null]).map(p => {
                     const card = cardPiatto(p);
                     return `<div class="piatto-card ${card.classi}">${card.html}</div>`;
                 }).join("");
-                return `<td>${cards}</td>`;
+                return `<td><div class="pasto">${cards}</div></td>`;
             };
         }
 

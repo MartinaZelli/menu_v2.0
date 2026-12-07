@@ -54,6 +54,15 @@ button.btn-piccolo { padding: 4px 10px; font-size: 0.85em; }
    saltare all'occhio come una cella da sistemare, non sembrare un piatto. */
 .piatto-card.manca { background: repeating-linear-gradient(45deg, #fff, #fff 6px, #f6f6f6 6px, #f6f6f6 12px); border: 1px dashed #c0392b; color: #c0392b; }
 .piatto-card.manuale { border: 1px dotted #7f8c8d; }
+/* Un pasto = colonna di schede: la pietanza occupa lo spazio, il contorno
+   sta sotto, piu' piccolo e con un colore suo (i contorni non hanno proteina). */
+.pasto { display: flex; flex-direction: column; gap: 4px; height: 100%; }
+.pasto .piatto-card { height: auto; }
+.pasto .piatto-card.pietanza { flex: 1; }
+.piatto-card.contorno { min-height: 0; font-size: 0.78em; background: #eef7ee; border-left: 3px solid #7dbb7d; }
+.piatto-card.contorno.manca { border-left: 1px dashed #c0392b; }
+.aggiungi-contorno { font-size: 0.75em; color: #7f8c8d; border: 1px dashed #ccc; border-radius: 4px; padding: 2px; cursor: pointer; }
+.aggiungi-contorno:hover { background: #f4f7f6; }
 
 /* --- Messaggi temporanei al posto di alert() --- */
 #messaggio { position: fixed; bottom: 20px; right: 20px; padding: 12px 18px; border-radius: 6px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.2); z-index: 2000; display: none; max-width: 400px; }

@@ -18,8 +18,8 @@
         #banner-storico.copia { background: #e8f4fd; border-color: #a9d3f5; }
 
         .contenitore-tabella { max-width: 1200px; margin: 0 auto; }
-        .cella-pasto { cursor: pointer; position: relative; transition: transform 0.1s; }
-        .cella-pasto:hover { transform: scale(1.02); z-index: 10; background: #fafafa; }
+        .cella-pasto .piatto-card { cursor: pointer; transition: transform 0.1s; }
+        .cella-pasto .piatto-card:hover { transform: scale(1.02); z-index: 10; }
         .piatto-card { padding-right: 25px; }
         .bloccato { border: 2px dashed var(--ok) !important; }
 
@@ -42,7 +42,7 @@
             .filter-section { flex-direction: column; align-items: stretch; gap: 14px; }
             .pulsanti button { flex: 1; padding: 10px 8px; }
             /* Su touch non c'e' hover: l'ingrandimento resterebbe "appeso" dopo il tocco. */
-            .cella-pasto:hover { transform: none; }
+            .cella-pasto .piatto-card:hover { transform: none; }
             .lock-btn { width: 26px; height: 26px; }  /* bersaglio piu' grande per il dito */
         }
     </style>
@@ -97,9 +97,10 @@
         <h3 id="modal-titolo" style="margin-top:0">Blocca Pasto</h3>
         <div class="filter-group" style="margin-bottom: 10px;">
             <label for="edit-nome">Cosa vuoi mangiare?</label>
-            <input type="text" id="edit-nome" placeholder="Es: Salmone al forno">
+            <input type="text" id="edit-nome" list="suggerimenti" placeholder="Scrivi o scegli dall'archivio">
+            <datalist id="suggerimenti"></datalist>
         </div>
-        <div class="filter-group" style="margin-bottom: 15px;">
+        <div class="filter-group" id="gruppo-proteina" style="margin-bottom: 15px;">
             <label for="edit-proteina">Fonte Proteica</label>
             <select id="edit-proteina">
                 <option value="">Non specificata</option>
@@ -113,6 +114,7 @@
         </div>
         <input type="hidden" id="edit-giorno">
         <input type="hidden" id="edit-momento">
+        <input type="hidden" id="edit-ruolo">
         <button onclick="salvaPastoManuale()" style="width:100%; margin-bottom:5px">Salva e Blocca</button>
         <button onclick="rimuoviBlocco()" class="btn-neutro" style="width:100%;">Rimuovi Blocco</button>
     </div>
@@ -153,6 +155,7 @@
             renderTable();
             aggiornaBanner();
             VISTA_COMPATTA.addEventListener("change", renderTable);
+            await caricaArchivio();
         };
 
         // --- Stagioni ----------------------------------------------------
@@ -235,27 +238,47 @@
         }
 
         // --- Tabella -------------------------------------------------------
+        // Ogni pasto ha due "ruoli": la pietanza e il contorno. Si bloccano e si
+        // modificano separatamente, quindi quasi ogni funzione riceve il ruolo.
 
-        function pastoDellaCella(giorno, momento) {
-            const bloccato = pastiBloccati.find(p => p.giorno === giorno && p.momento === momento);
-            if (bloccato) return { pasto: bloccato.piatto, bloccato: true };
-            const pasto = ultimoMenuServer && ultimoMenuServer[giorno] ? ultimoMenuServer[giorno][momento][0] : null;
-            return { pasto: pasto || null, bloccato: false };
+        const RUOLI = ["pietanza", "contorno"];
+
+        function trovaBlocco(giorno, momento, ruolo) {
+            return pastiBloccati.findIndex(p => p.giorno === giorno && p.momento === momento && p.ruolo === ruolo);
         }
 
-        // giorno e momento vengono da costanti, non da dati: sicuri negli attributi.
-        function cellaPasto(giorno, momento) {
-            const { pasto, bloccato } = pastoDellaCella(giorno, momento);
-            const card = cardPiatto(pasto);
+        function pastoDellaCella(giorno, momento, ruolo) {
+            const indice = trovaBlocco(giorno, momento, ruolo);
+            if (indice !== -1) return { pasto: pastiBloccati[indice].piatto, bloccato: true };
+            const lista = ultimoMenuServer && ultimoMenuServer[giorno] ? ultimoMenuServer[giorno][momento] : [];
+            return { pasto: lista.find(p => ruoloDi(p) === ruolo) || null, bloccato: false };
+        }
+
+        // giorno, momento e ruolo vengono da costanti, non da dati: sicuri negli attributi.
+        function schedaPiatto(giorno, momento, ruolo) {
+            const { pasto, bloccato } = pastoDellaCella(giorno, momento, ruolo);
+            const card = cardPiatto(pasto, ruolo);
             // Un segnaposto "Manca ..." non si blocca: non e' un piatto da tenere.
             const bloccabile = pasto && !eSegnapostoManca(pasto);
             const lucchetto = bloccabile
-                ? `<div class="lock-btn" onclick="toggleBlocco(event, '${giorno}', '${momento}')"
+                ? `<div class="lock-btn" onclick="toggleBlocco(event, '${giorno}', '${momento}', '${ruolo}')"
                        title="${bloccato ? "Sblocca" : "Blocca"}">${bloccato ? "🔒" : "🔓"}</div>`
                 : "";
+            return `<div class="piatto-card ${card.classi} ${bloccato ? "bloccato" : ""}"
+                         onclick="apriEditor('${giorno}', '${momento}', '${ruolo}')">${lucchetto}${card.html}</div>`;
+        }
+
+        function cellaPasto(giorno, momento) {
+            const pietanza = pastoDellaCella(giorno, momento, "pietanza").pasto;
+            const contorno = pastoDellaCella(giorno, momento, "contorno").pasto;
+            // Senza contorno (piatto unico, pasto scritto a mano) se ne puo'
+            // comunque aggiungere uno a mano.
+            const parteContorno = contorno
+                ? schedaPiatto(giorno, momento, "contorno")
+                : (pietanza ? `<div class="aggiungi-contorno" onclick="apriEditor('${giorno}', '${momento}', 'contorno')">＋ contorno</div>` : "");
             return `
-                <td class="cella-pasto" onclick="apriEditor('${giorno}', '${momento}')">
-                    <div class="piatto-card ${card.classi} ${bloccato ? "bloccato" : ""}">${lucchetto}${card.html}</div>
+                <td class="cella-pasto">
+                    <div class="pasto">${schedaPiatto(giorno, momento, "pietanza")}${parteContorno}</div>
                 </td>`;
         }
 
@@ -267,14 +290,34 @@
 
         // --- Editor e blocchi -----------------------------------------------
 
-        function apriEditor(giorno, momento) {
+        // Archivio dei piatti, per i suggerimenti dell'editor: scegliendo un
+        // piatto esistente resta collegato all'archivio (con il suo id), invece
+        // di diventare un pasto "fuori archivio".
+        let archivio = [];
+
+        async function caricaArchivio() {
+            const res = await fetch("/menu/elenco-piatti");
+            if (res.ok) archivio = await res.json();
+        }
+
+        function piattiPerRuolo(ruolo) {
+            return archivio.filter(p => (p.tipologia === "contorno") === (ruolo === "contorno"));
+        }
+
+        function apriEditor(giorno, momento, ruolo) {
             document.getElementById("edit-giorno").value = giorno;
             document.getElementById("edit-momento").value = momento;
+            document.getElementById("edit-ruolo").value = ruolo;
             const indice = GIORNI_KEY.indexOf(giorno);
-            document.getElementById("modal-titolo").textContent = `${GIORNI_NOMI[indice]} - ${momento}`;
+            document.getElementById("modal-titolo").textContent =
+                `${GIORNI_NOMI[indice]} - ${momento}${ruolo === "contorno" ? " - contorno" : ""}`;
+            // I contorni non hanno una proteina: il campo si nasconde.
+            document.getElementById("gruppo-proteina").style.display = ruolo === "contorno" ? "none" : "";
+            document.getElementById("suggerimenti").innerHTML = piattiPerRuolo(ruolo)
+                .map(p => `<option value="${escapeHtml(p.nome)}"></option>`).join("");
 
-            // Precarica il pasto visibile (bloccato o suggerito), salvo i segnaposto.
-            const { pasto } = pastoDellaCella(giorno, momento);
+            // Precarica il piatto visibile (bloccato o suggerito), salvo i segnaposto.
+            const { pasto } = pastoDellaCella(giorno, momento, ruolo);
             const daMostrare = pasto && !eSegnapostoManca(pasto) ? pasto : null;
             document.getElementById("edit-nome").value = daMostrare ? daMostrare.nome : "";
             document.getElementById("edit-proteina").value = daMostrare && daMostrare.proteina ? daMostrare.proteina : "";
@@ -289,49 +332,57 @@
             document.getElementById("overlay").style.display = "none";
         }
 
+        function datiEditor() {
+            return {
+                giorno: document.getElementById("edit-giorno").value,
+                momento: document.getElementById("edit-momento").value,
+                ruolo: document.getElementById("edit-ruolo").value,
+            };
+        }
+
         function salvaPastoManuale() {
-            const giorno = document.getElementById("edit-giorno").value;
-            const momento = document.getElementById("edit-momento").value;
+            const { giorno, momento, ruolo } = datiEditor();
             const nome = document.getElementById("edit-nome").value.trim();
-            const proteina = document.getElementById("edit-proteina").value || null;
+            const proteina = ruolo === "contorno" ? null : (document.getElementById("edit-proteina").value || null);
 
             if (!nome) {
                 mostraMessaggio("Inserisci un nome!", "errore");
                 return;
             }
 
-            // Se nome e proteina sono quelli del piatto gia' visibile, si blocca il
-            // piatto vero (con il suo id): resta collegato all'archivio anche nello storico.
-            const { pasto } = pastoDellaCella(giorno, momento);
-            const stessoPiatto = pasto && pasto.nome === nome && pasto.proteina === proteina;
-            const piatto = stessoPiatto ? pasto
-                : { id: ID_SEGNAPOSTO, nome: nome, proteina: proteina, tempo: 15, adatto_al_lavoro: true };
+            // Un nome che corrisponde a un piatto dell'archivio blocca quel piatto
+            // (con id, tempo e tipologia veri); altrimenti diventa un pasto fuori archivio.
+            const daArchivio = piattiPerRuolo(ruolo).find(p => p.nome.toLowerCase() === nome.toLowerCase());
+            const piatto = daArchivio
+                ? { ...daArchivio, ruolo }
+                : { id: ID_SEGNAPOSTO, nome, proteina, tempo: 15, adatto_al_lavoro: true, ruolo };
 
-            pastiBloccati = pastiBloccati.filter(p => !(p.giorno === giorno && p.momento === momento));
-            pastiBloccati.push({ giorno, momento, piatto });
+            const indice = trovaBlocco(giorno, momento, ruolo);
+            if (indice !== -1) pastiBloccati.splice(indice, 1);
+            pastiBloccati.push({ giorno, momento, ruolo, piatto });
 
             chiudiEditor();
             renderTable();
         }
 
         function rimuoviBlocco() {
-            const giorno = document.getElementById("edit-giorno").value;
-            const momento = document.getElementById("edit-momento").value;
-            pastiBloccati = pastiBloccati.filter(p => !(p.giorno === giorno && p.momento === momento));
+            const { giorno, momento, ruolo } = datiEditor();
+            const indice = trovaBlocco(giorno, momento, ruolo);
+            if (indice !== -1) pastiBloccati.splice(indice, 1);
             chiudiEditor();
             renderTable();
         }
 
-        function toggleBlocco(event, giorno, momento) {
+        function toggleBlocco(event, giorno, momento, ruolo) {
             event.stopPropagation(); // Impedisce l'apertura dell'editor modale al click
 
-            const indice = pastiBloccati.findIndex(p => p.giorno === giorno && p.momento === momento);
+            const indice = trovaBlocco(giorno, momento, ruolo);
             if (indice !== -1) {
                 pastiBloccati.splice(indice, 1);
             } else {
-                const { pasto } = pastoDellaCella(giorno, momento);
+                const { pasto } = pastoDellaCella(giorno, momento, ruolo);
                 if (pasto && !eSegnapostoManca(pasto)) {
-                    pastiBloccati.push({ giorno, momento, piatto: pasto });
+                    pastiBloccati.push({ giorno, momento, ruolo, piatto: pasto });
                 }
             }
             renderTable();
@@ -358,11 +409,16 @@
             // I pasti bloccati dopo l'ultima generazione vivono solo in pastiBloccati:
             // renderTable() li disegna, ma non li scrive in ultimoMenuServer. Senza
             // questa fusione l'utente bloccava un piatto, lo vedeva col lucchetto,
-            // salvava, e nel database finiva quello vecchio.
-            const tabella = JSON.parse(JSON.stringify(ultimoMenuServer));
-            for (const bloccato of pastiBloccati) {
-                if (tabella[bloccato.giorno]) {
-                    tabella[bloccato.giorno][bloccato.momento] = [bloccato.piatto];
+            // salvava, e nel database finiva quello vecchio. Si salva quindi
+            // esattamente cio' che e' a video: per ogni slot pietanza e contorno.
+            const tabella = {};
+            for (const giorno of GIORNI_KEY) {
+                tabella[giorno] = {};
+                for (const momento of MOMENTI) {
+                    tabella[giorno][momento] = RUOLI
+                        .map(ruolo => ({ ruolo, pasto: pastoDellaCella(giorno, momento, ruolo).pasto }))
+                        .filter(x => x.pasto)
+                        .map(x => ({ ...x.pasto, ruolo: x.ruolo }));
                 }
             }
 

@@ -94,21 +94,36 @@ function classeProteina(proteina) {
     return `color-${proteina.toLowerCase().replaceAll(" ", "-")}`;
 }
 
+function ruoloDi(piatto) {
+    return piatto && piatto.ruolo === "contorno" ? "contorno" : "pietanza";
+}
+
 function eSegnapostoManca(pasto) {
     return pasto.id === ID_SEGNAPOSTO && pasto.nome.startsWith("Manca ");
 }
 
-// HTML e classi della card di un pasto, condivisi da generatore e storico.
-// Tre casi: piatto dell'archivio, segnaposto "Manca ..." del generatore,
-// pasto scritto a mano (id sentinella con un nome libero).
-function cardPiatto(pasto) {
+// HTML e classi della card di un piatto del menu, condivisi da generatore e
+// storico. Casi: piatto dell'archivio, segnaposto "Manca ..." del generatore,
+// pasto fuori archivio (id sentinella con un nome libero); il contorno ha in
+// piu' una classe propria e un'icona.
+function cardPiatto(pasto, ruolo = ruoloDi(pasto)) {
     if (!pasto) {
-        return { classi: "", html: `<span class="vuoto">Vuoto</span>` };
+        return { classi: ruolo, html: `<span class="vuoto">Vuoto</span>` };
     }
+    if (ruolo === "contorno") {
+        // Niente colore della proteina sul contorno: ha il suo stile in comune.css.
+        const card = cardPerTipo(pasto, "🥦 ");
+        return { classi: `contorno ${card.classi.replace(/color-\S+/, "")}`, html: card.html };
+    }
+    const card = cardPerTipo(pasto, "");
+    return { classi: `pietanza ${card.classi}`, html: card.html };
+}
+
+function cardPerTipo(pasto, icona) {
     if (eSegnapostoManca(pasto)) {
         return {
             classi: "manca",
-            html: `<div><strong>⚠️ ${escapeHtml(pasto.nome)}</strong></div>
+            html: `<div><strong>⚠️ ${icona}${escapeHtml(pasto.nome)}</strong></div>
                    <div class="dettagli">nessun piatto adatto ai filtri</div>`,
         };
     }
@@ -118,13 +133,13 @@ function cardPiatto(pasto) {
             classi: `manuale ${classeProteina(pasto.proteina)}`,
             // Scritto a mano, oppure staccato da un piatto poi modificato o
             // eliminato: in entrambi i casi non corrisponde all'archivio attuale.
-            html: `<div><strong>${escapeHtml(pasto.nome)}</strong>${proteina}</div>
+            html: `<div><strong>${icona}${escapeHtml(pasto.nome)}</strong>${proteina}</div>
                    <div class="dettagli">📌 fuori archivio</div>`,
         };
     }
     return {
         classi: classeProteina(pasto.proteina),
-        html: `<div><strong>${escapeHtml(pasto.nome)}</strong><br><em>${escapeHtml(pasto.proteina || "contorno")}</em></div>
+        html: `<div><strong>${icona}${escapeHtml(pasto.nome)}</strong>${pasto.proteina ? `<br><em>${escapeHtml(pasto.proteina)}</em>` : ""}</div>
                <div class="dettagli">⏱️ ${escapeHtml(pasto.tempo)} min</div>`,
     };
 }
