@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Menu salvati</title>
+    <link rel="stylesheet" href="comune.css">
+    <style>
+        .layout { display: grid; grid-template-columns: 260px 1fr; gap: 20px; max-width: 1400px; margin: auto; align-items: start; }
+        @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+        h2 { margin-top: 0; }
+
+        #elenco-settimane { list-style: none; padding: 0; margin: 0; max-height: 75vh; overflow-y: auto; }
+        #elenco-settimane li { padding: 10px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; gap: 10px; }
+        #elenco-settimane li:hover { background: #f0f3f5; }
+        #elenco-settimane li.selezionata { background: var(--accent); color: white; }
+        #elenco-settimane .pasti { font-size: 0.8em; opacity: 0.7; white-space: nowrap; }
+
+        .testata { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 15px; }
+        .testata .azioni { display: flex; gap: 10px; }
+        .testata a.bottone { background: var(--accent); color: white; padding: 10px 20px; border-radius: 4px; text-decoration: none; font-weight: bold; }
+        .vuoto-grande { color: #7f8c8d; text-align: center; padding: 40px; }
+    </style>
+</head>
+<body>
+    <nav class="nav" id="nav"></nav>
+
+    <div class="layout">
+        <div class="pannello">
+            <h2>📚 Settimane</h2>
+            <ul id="elenco-settimane"></ul>
+        </div>
+
+        <div class="pannello" id="dettaglio">
+            <p class="vuoto-grande">Scegli una settimana dall'elenco.</p>
+        </div>
+    </div>
+
+    <script src="comune.js"></script>
+    <script>
+        "use strict";
+
+        let settimane = [];
+        let selezionata = null;
+
+        async function caricaElenco() {
+            const res = await fetch("/menu/settimane");
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return;
+            }
+            settimane = await res.json();
+            disegnaElenco();
+        }
+
+        function disegnaElenco() {
+            const lista = document.getElementById("elenco-settimane");
+            if (!settimane.length) {
+                lista.innerHTML = `<li style="cursor:default">Nessun menu salvato.<br>Generane uno e premi "Accetta e Salva".</li>`;
+                return;
+            }
+            // data_inizio e' una data ISO validata dal server (tipo date):
+            // sicura dentro l'attributo onclick.
+            lista.innerHTML = settimane.map(s => `
+                <li class="${s.data_inizio === selezionata ? "selezionata" : ""}" onclick="apriSettimana('${s.data_inizio}')">
+                    <span>${escapeHtml(descriviData(dataDaIso(s.data_inizio)))}</span>
+                    <span class="pasti">${Number(s.pasti)} pasti</span>
+                </li>`).join("");
+        }
+
+        async function apriSettimana(dataIso) {
+            selezionata = dataIso;
+            disegnaElenco();
+            const res = await fetch(`/menu/settimane/${encodeURIComponent(dataIso)}`);
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return;
+            }
+            disegnaDettaglio(await res.json());
+        }
+
+        // Tabella in sola lettura: per modificare si riapre nel generatore,
+        // che ha gia' blocchi, editor e salvataggio.
+        function disegnaDettaglio(settimana) {
+            const lunedi = dataDaIso(settimana.data_inizio_settimana);
+            let corpo = "";
+            for (const momento of MOMENTI) {
+                corpo += `<tr><td class="momento">${momento.toUpperCase()}</td>`;
+                for (const giorno of GIORNI_KEY) {
+                    const pasti = settimana.tabella[giorno][momento];
+                    // Uno slot puo' contenere piu' piatti: si mostrano tutti.
+                    const cards = (pasti.length ? pasti : [null]).map(p => {
+                        const card = cardPiatto(p);
+                        return `<div class="piatto-card ${card.classi}">${card.html}</div>`;
+                    }).join("");
+                    corpo += `<td>${cards}</td>`;
+                }
+                corpo += "</tr>";
+            }
+
+            document.getElementById("dettaglio").innerHTML = `
+                <div class="testata">
+                    <h2>Settimana del ${escapeHtml(descriviData(lunedi))}</h2>
+                    <div class="azioni">
+                        <a class="bottone" href="index.html?settimana=${encodeURIComponent(settimana.data_inizio_settimana)}">✏️ Riapri nel generatore</a>
+                        <button class="btn-errore" onclick="eliminaSettimana()">🗑️ Elimina</button>
+                    </div>
+                </div>
+                <table class="tabella-settimana">
+                    <thead>${intestazioneSettimana(lunedi)}</thead>
+                    <tbody>${corpo}</tbody>
+                </table>`;
+        }
+
+        async function eliminaSettimana() {
+            if (!selezionata) return;
+            const descrizione = descriviData(dataDaIso(selezionata));
+            if (!confirm(`Eliminare il menu della settimana del ${descrizione}? Non si può annullare.`)) return;
+
+            const res = await fetch(`/menu/settimane/${encodeURIComponent(selezionata)}`, { method: "DELETE" });
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return;
+            }
+            mostraMessaggio(`Menu del ${descrizione} eliminato.`);
+            selezionata = null;
+            document.getElementById("dettaglio").innerHTML = `<p class="vuoto-grande">Scegli una settimana dall'elenco.</p>`;
+            await caricaElenco();
+        }
+
+        // All'apertura si mostra subito la settimana piu' recente.
+        caricaElenco().then(() => {
+            if (settimane.length) apriSettimana(settimane[0].data_inizio);
+        });
+    </script>
+</body>
+</html>

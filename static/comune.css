@@ -1,0 +1,59 @@
+/* Stile condiviso dalle tre pagine. Prima colori e barra di navigazione erano
+   copiati in ogni file HTML: una modifica andava ripetuta a mano ovunque. */
+:root {
+    --primary: #2c3e50; --bg: #f4f7f6; --accent: #3498db; --white: #ffffff;
+    --ok: #27ae60; --errore: #e74c3c; --neutro: #95a5a6;
+    --prot-carne-bianca: #d5f5e3; --prot-carne-rossa: #fadbd8;
+    --prot-pesce: #d6eaf8; --prot-legumi: #fef9e7;
+    --prot-uova: #f5ee8e; --prot-latticini: #ebdef0;
+}
+
+body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg); padding: 20px; color: var(--primary); margin: 0; }
+
+/* --- Navigazione --- */
+.nav { background: var(--primary); padding: 15px; margin-bottom: 20px; border-radius: 8px; display: flex; gap: 20px; flex-wrap: wrap; }
+.nav a { color: white; text-decoration: none; opacity: 0.8; }
+.nav a.attiva { font-weight: bold; opacity: 1; border-bottom: 2px solid white; }
+
+/* --- Controlli --- */
+label { font-weight: bold; font-size: 0.9em; }
+select, input { padding: 8px; border: 1px solid #ccc; border-radius: 4px; font: inherit; }
+button {
+    background: var(--accent); color: white; border: none; padding: 10px 20px;
+    border-radius: 4px; cursor: pointer; font-weight: bold; transition: opacity 0.2s; font: inherit; font-weight: bold;
+}
+button:hover { opacity: 0.9; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.btn-ok { background: var(--ok); }
+button.btn-errore { background: var(--errore); }
+button.btn-neutro { background: var(--neutro); }
+button.btn-piccolo { padding: 4px 10px; font-size: 0.85em; }
+
+.pannello { background: var(--white); padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+
+/* --- Colori per proteina --- */
+.color-carne-bianca { background-color: var(--prot-carne-bianca); }
+.color-carne-rossa { background-color: var(--prot-carne-rossa); }
+.color-pesce { background-color: var(--prot-pesce); }
+.color-legumi { background-color: var(--prot-legumi); }
+.color-uova { background-color: var(--prot-uova); }
+.color-latticini { background-color: var(--prot-latticini); }
+
+/* --- Tabella settimanale (generatore e storico) --- */
+.tabella-settimana { width: 100%; border-collapse: collapse; background: var(--white); border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.1); table-layout: fixed; }
+.tabella-settimana th, .tabella-settimana td { border: 1px solid #ddd; padding: 8px; text-align: center; height: 90px; vertical-align: top; }
+.tabella-settimana th { background: var(--primary); color: white; font-size: 0.85em; height: auto; }
+.tabella-settimana td.momento { vertical-align: middle; font-weight: bold; }
+
+.piatto-card { position: relative; font-size: 0.85em; min-height: 60px; height: 100%; display: flex; flex-direction: column; justify-content: space-between; border-radius: 4px; border: 1px solid transparent; padding: 4px; box-sizing: border-box; }
+.piatto-card .dettagli { font-size: 0.75em; margin-top: 5px; opacity: 0.8; }
+.piatto-card .vuoto { color: #bbb; font-size: 0.9em; }
+/* Segnaposto "Manca ...": nessun piatto in archivio passa i filtri. Deve
+   saltare all'occhio come una cella da sistemare, non sembrare un piatto. */
+.piatto-card.manca { background: repeating-linear-gradient(45deg, #fff, #fff 6px, #f6f6f6 6px, #f6f6f6 12px); border: 1px dashed #c0392b; color: #c0392b; }
+.piatto-card.manuale { border: 1px dotted #7f8c8d; }
+
+/* --- Messaggi temporanei al posto di alert() --- */
+#messaggio { position: fixed; bottom: 20px; right: 20px; padding: 12px 18px; border-radius: 6px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.2); z-index: 2000; display: none; max-width: 400px; }
+#messaggio.ok { background: var(--ok); }
+#messaggio.errore { background: var(--errore); }

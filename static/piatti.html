@@ -2,123 +2,352 @@
 <html lang="it">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Gestione Piatti</title>
+    <link rel="stylesheet" href="comune.css">
     <style>
-        body { font-family: sans-serif; background: #f4f7f6; padding: 20px; }
-        .container { max-width: 900px; margin: auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
-        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-        th, td { border: 1px solid #ddd; padding: 12px; text-align: left; }
-        th { background: #2c3e50; color: white; }
-        .form-piatto { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 30px; padding: 15px; border: 1px solid #eee; }
-        .btn-add { background: #27ae60; color: white; border: none; padding: 10px; cursor: pointer; }
-        .btn-del { background: #e74c3c; color: white; border: none; padding: 5px 10px; cursor: pointer; }
+        .container { max-width: 1100px; margin: auto; }
+        .container > .pannello { margin-bottom: 20px; }
+        h2 { margin-top: 0; }
+
+        table { width: 100%; border-collapse: collapse; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+        th { background: var(--primary); color: white; font-size: 0.9em; }
+
+        /* --- Righe da inserire --- */
+        #righe-nuove td { padding: 4px; }
+        #righe-nuove input[type=text] { width: 100%; box-sizing: border-box; }
+        #righe-nuove input[type=number] { width: 70px; }
+        #righe-nuove td.centro { text-align: center; }
+        #righe-nuove tr.in-errore td { background: #fdecea; }
+        #righe-nuove .errore-riga { color: var(--errore); font-size: 0.8em; }
+        .azioni-form { display: flex; gap: 10px; margin-top: 10px; align-items: center; }
+
+        /* --- Elenco --- */
+        .filtri { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; align-items: center; }
+        .filtri input[type=search] { flex: 1; min-width: 200px; }
+        .conteggio { font-size: 0.85em; color: #7f8c8d; }
+        #tabella-piatti th.ordinabile { cursor: pointer; user-select: none; white-space: nowrap; }
+        #tabella-piatti th.ordinabile:hover { background: #34495e; }
+        #tabella-piatti td.assente { color: #aaa; }
+        #tabella-piatti tbody tr:hover { background: #fafafa; }
     </style>
 </head>
 <body>
-    <nav style="background: #2c3e50; padding: 15px; margin-bottom: 20px; border-radius: 8px;">
-        <a href="index.html" style="color: white; margin-right: 20px; text-decoration: none;">🏠 Generatore Menu</a>
-        <a href="piatti.html" style="color: white; text-decoration: none; font-weight: bold;">🍲 Gestione Piatti</a>
-    </nav>
+    <nav class="nav" id="nav"></nav>
 
     <div class="container">
-        <h2>➕ Aggiungi Nuovo Piatto</h2>
-        <div class="form-piatto">
-            <input type="text" id="nome" placeholder="Nome Piatto">
-            <select id="proteina">
-                <option value="pesce">Pesce</option><option value="carne bianca">Carne Bianca</option>
-                <option value="carne rossa">Carne Rossa</option><option value="legumi">Legumi</option>
-                <option value="uova">Uova</option><option value="latticini">Latticini</option>
-            </select>
-            <select id="stagione">
-                <option value="generico">Generico</option><option value="estate">Estate</option><option value="inverno">Inverno</option>
-            </select>
-            <select id="tipologia">
-                <option value="unico">Piatto unico</option><option value="primo">Primo</option>
-                <option value="secondo">Secondo</option><option value="contorno">Contorno</option>
-            </select>
-            <input type="number" id="tempo" placeholder="Minuti">
-            <label><input type="checkbox" id="lavoro"> Per Lavoro</label>
-            <button class="btn-add" onclick="aggiungiPiatto()">Salva Piatto</button>
+        <div class="pannello">
+            <h2>➕ Aggiungi piatti</h2>
+            <table>
+                <thead>
+                    <tr><th>Nome</th><th>Proteina</th><th>Stagione</th><th>Tipologia</th><th>Minuti</th><th>Per lavoro</th><th></th></tr>
+                </thead>
+                <tbody id="righe-nuove"></tbody>
+            </table>
+            <div class="azioni-form">
+                <button class="btn-neutro" onclick="aggiungiRiga()">+ riga</button>
+                <button class="btn-ok" id="btn-salva" onclick="salvaTutti()">💾 Salva tutti</button>
+                <span class="conteggio">Si salvano tutte le righe insieme: se una è sbagliata non entra nessuna.</span>
+            </div>
         </div>
 
-        <h2>📋 Elenco Piatti nel Database</h2>
-        <table id="tabella-piatti">
-            <thead>
-                <tr><th>Nome</th><th>Proteina</th><th>Tempo</th><th>Azioni</th></tr>
-            </thead>
-            <tbody></tbody>
-        </table>
+        <div class="pannello">
+            <h2>📋 Piatti in archivio</h2>
+            <div class="filtri">
+                <input type="search" id="cerca" placeholder="Cerca per nome…" oninput="disegnaElenco()">
+                <select id="filtro-proteina" onchange="disegnaElenco()"></select>
+                <select id="filtro-stagione" onchange="disegnaElenco()"></select>
+                <select id="filtro-tipologia" onchange="disegnaElenco()"></select>
+                <select id="filtro-lavoro" onchange="disegnaElenco()">
+                    <option value="">Lavoro: tutti</option>
+                    <option value="si">Solo per lavoro</option>
+                    <option value="no">Non per lavoro</option>
+                </select>
+                <button class="btn-neutro btn-piccolo" onclick="azzeraFiltri()">Azzera</button>
+                <span class="conteggio" id="conteggio"></span>
+            </div>
+            <table id="tabella-piatti">
+                <thead><tr id="intestazione-elenco"></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
     </div>
 
+    <script src="comune.js"></script>
     <script>
-        async function caricaPiatti() {
-            const res = await fetch('/menu/elenco-piatti');
-            const piatti = await res.json();
-            const tbody = document.querySelector('#tabella-piatti tbody');
-            tbody.innerHTML = piatti.map(p => `
-                <tr>
-                    <td>${p.nome}</td>
-                    <td>${p.proteina}</td>
-                    <td>${p.tempo} min</td>
-                    <td><button class="btn-del" onclick="eliminaPiatto(${p.id})">Elimina</button></td>
-                </tr>
-            `).join('');
+        "use strict";
+
+        // Valori ammessi: devono coincidere con gli enum di src/enums.py.
+        // "" nei select significa "nessun valore" (null nel JSON).
+        const PROTEINE = ["carne bianca", "carne rossa", "pesce", "legumi", "uova", "latticini"];
+        const STAGIONI = ["generico", "estate", "mezza stagione", "inverno"];
+        const TIPOLOGIE = ["primo", "secondo", "contorno", "unico"];
+
+        // --- Righe da inserire ----------------------------------------------
+
+        function opzioni(valori, selezionato, etichettaVuoto = null) {
+            const vuoto = etichettaVuoto === null ? "" : `<option value="">${etichettaVuoto}</option>`;
+            return vuoto + valori.map(v =>
+                `<option value="${v}" ${v === selezionato ? "selected" : ""}>${v}</option>`).join("");
         }
 
-       async function aggiungiPiatto() {
-    const nome = document.getElementById('nome').value;
-    const tempo = document.getElementById('tempo').value;
+        // Una nuova riga eredita proteina, stagione e tipologia dalla riga
+        // precedente: chi inserisce piu' piatti di solito ne inserisce di simili.
+        function aggiungiRiga() {
+            const tbody = document.getElementById("righe-nuove");
+            const ultima = tbody.lastElementChild;
+            const da = campo => ultima ? ultima.querySelector(`[data-campo=${campo}]`).value : null;
 
-    if (!nome || !tempo) {
-        alert("Per favore, inserisci nome e tempo di preparazione");
-        return;
-    }
+            const riga = document.createElement("tr");
+            riga.innerHTML = `
+                <td><input type="text" data-campo="nome" placeholder="Nome piatto">
+                    <div class="errore-riga"></div></td>
+                <td><select data-campo="proteina">${opzioni(PROTEINE, da("proteina") ?? "legumi", "nessuna (contorno)")}</select></td>
+                <td><select data-campo="stagione">${opzioni(STAGIONI, da("stagione") ?? "generico")}</select></td>
+                <td><select data-campo="tipologia">${opzioni(TIPOLOGIE, da("tipologia") ?? "unico")}</select></td>
+                <td><input type="number" data-campo="tempo" min="0" step="5" placeholder="min"></td>
+                <td class="centro"><input type="checkbox" data-campo="adatto_al_lavoro"></td>
+                <td class="centro"><button class="btn-errore btn-piccolo" title="Togli riga" onclick="togliRiga(this)">✕</button></td>`;
+            tbody.appendChild(riga);
+            riga.querySelector("[data-campo=nome]").focus();
+        }
 
-    const nuovo = {
-        // Nessun id: lo assegna il database. L'endpoint accetta ora uno schema
-        // PiattoCreate che non lo prevede.
-        nome: nome,
-        proteina: document.getElementById('proteina').value,
-        stagione: document.getElementById('stagione').value,
-        tempo: parseInt(tempo),
-        adatto_al_lavoro: document.getElementById('lavoro').checked,
-        tipologia: document.getElementById('tipologia').value
-    };
+        function togliRiga(bottone) {
+            const tbody = document.getElementById("righe-nuove");
+            bottone.closest("tr").remove();
+            if (!tbody.children.length) aggiungiRiga();  // ne resta sempre almeno una
+        }
 
-    console.log("Invio dati:", nuovo); // Controlla nella console di F12 cosa viene inviato
+        function righeDelForm() {
+            return [...document.getElementById("righe-nuove").children];
+        }
 
-    const res = await fetch('/menu/aggiungi-piatto', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(nuovo)
-    });
+        function segnaErrore(riga, testo) {
+            riga.classList.add("in-errore");
+            riga.querySelector(".errore-riga").textContent = testo;
+        }
 
-    if (res.ok) {
-        // Pulisce i campi dopo il successo
-        document.getElementById('nome').value = "";
-        document.getElementById('tempo').value = "";
-        caricaPiatti();
-    } else {
-        const errore = await res.json();
-        console.error("Errore validazione:", errore);
-        alert("Errore durante il salvataggio: controlla i dati inseriti.");
-    }
-}
+        function pulisciErrori() {
+            for (const riga of righeDelForm()) {
+                riga.classList.remove("in-errore");
+                riga.querySelector(".errore-riga").textContent = "";
+            }
+        }
 
-        async function eliminaPiatto(id) {
-            if (!confirm("Sicuro di voler eliminare questo piatto?")) return;
+        // Le righe completamente vuote (nome e minuti mancanti) si ignorano:
+        // e' normale lasciare l'ultima riga aperta e premere "Salva tutti".
+        function rigaVuota(riga) {
+            return !riga.querySelector("[data-campo=nome]").value.trim()
+                && !riga.querySelector("[data-campo=tempo]").value;
+        }
 
-            const res = await fetch(`/menu/elimina-piatto/${id}`, { method: 'DELETE' });
-            // Prima l'esito veniva ignorato: un'eliminazione fallita sembrava
-            // riuscita, e l'unico indizio era la lista che si ricaricava identica.
-            if (!res.ok) {
-                const errore = await res.json().catch(() => ({}));
-                alert(errore.detail || `Eliminazione non riuscita (codice ${res.status}).`);
+        function piattoDaRiga(riga) {
+            const valore = campo => riga.querySelector(`[data-campo=${campo}]`).value;
+            return {
+                nome: valore("nome").trim(),
+                proteina: valore("proteina") || null,
+                stagione: valore("stagione"),
+                tipologia: valore("tipologia"),
+                tempo: valore("tempo") === "" ? null : Number(valore("tempo")),
+                adatto_al_lavoro: riga.querySelector("[data-campo=adatto_al_lavoro]").checked,
+            };
+        }
+
+        // Controlli lato client: danno un riscontro immediato, ma il server
+        // ripete comunque la validazione (e' l'unica che conta davvero).
+        function controllaRiga(piatto) {
+            if (!piatto.nome) return "manca il nome";
+            if (piatto.tempo === null || !Number.isInteger(piatto.tempo) || piatto.tempo < 0) return "minuti non validi";
+            return null;
+        }
+
+        async function salvaTutti() {
+            pulisciErrori();
+            const righe = righeDelForm().filter(r => !rigaVuota(r));
+            if (!righe.length) {
+                mostraMessaggio("Compila almeno una riga.", "errore");
                 return;
             }
-            caricaPiatti();
+
+            const piatti = righe.map(piattoDaRiga);
+            let errori = 0;
+            piatti.forEach((p, i) => {
+                const problema = controllaRiga(p);
+                if (problema) { segnaErrore(righe[i], problema); errori++; }
+            });
+            if (errori) {
+                mostraMessaggio(`Correggi ${errori} riga/e evidenziate.`, "errore");
+                return;
+            }
+
+            const bottone = document.getElementById("btn-salva");
+            bottone.disabled = true;  // evita un doppio invio con un doppio clic
+            try {
+                const res = await fetch("/menu/aggiungi-piatti", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(piatti),
+                });
+                if (res.ok) {
+                    const esito = await res.json();
+                    mostraMessaggio(`Inseriti ${esito.inseriti} piatti.`);
+                    document.getElementById("righe-nuove").innerHTML = "";
+                    aggiungiRiga();
+                    await caricaPiatti();
+                    return;
+                }
+                await mostraErroriServer(res, righe);
+            } catch (e) {
+                console.error(e);
+                mostraMessaggio("Server non raggiungibile!", "errore");
+            } finally {
+                bottone.disabled = false;
+            }
         }
 
+        // Riporta gli errori del server sulle righe giuste. Gli indici del
+        // server contano solo le righe inviate (quelle vuote sono escluse),
+        // per questo si usa "righe" e non tutte le righe del form.
+        async function mostraErroriServer(res, righe) {
+            const corpo = await res.json().catch(() => ({}));
+            if (res.status === 409 && corpo.detail && Array.isArray(corpo.detail.righe)) {
+                corpo.detail.righe.forEach(i => segnaErrore(righe[i], "già in archivio o ripetuto in un'altra riga"));
+                mostraMessaggio(corpo.detail.messaggio, "errore");
+                return;
+            }
+            if (res.status === 422 && Array.isArray(corpo.detail)) {
+                // loc = ["body", indice_riga, campo]
+                for (const errore of corpo.detail) {
+                    const indice = errore.loc[1];
+                    if (Number.isInteger(indice) && righe[indice]) {
+                        segnaErrore(righe[indice], `${errore.loc[2] ?? ""}: ${errore.msg}`);
+                    }
+                }
+                mostraMessaggio("Alcune righe non sono valide.", "errore");
+                return;
+            }
+            mostraMessaggio(typeof corpo.detail === "string" ? corpo.detail : `Errore ${res.status}`, "errore");
+        }
+
+        // --- Elenco ---------------------------------------------------------
+
+        let tuttiPiatti = [];
+        let ordinamento = { campo: "nome", crescente: true };
+
+        const COLONNE = [
+            { campo: "nome", testo: "Nome" },
+            { campo: "proteina", testo: "Proteina" },
+            { campo: "stagione", testo: "Stagione" },
+            { campo: "tipologia", testo: "Tipologia" },
+            { campo: "tempo", testo: "Minuti" },
+            { campo: "adatto_al_lavoro", testo: "Lavoro" },
+        ];
+
+        function preparaFiltri() {
+            document.getElementById("filtro-proteina").innerHTML =
+                `<option value="*">Proteina: tutte</option><option value="">nessuna</option>` + opzioni(PROTEINE, null);
+            document.getElementById("filtro-stagione").innerHTML =
+                `<option value="*">Stagione: tutte</option>` + opzioni(STAGIONI, null);
+            document.getElementById("filtro-tipologia").innerHTML =
+                `<option value="*">Tipologia: tutte</option>` + opzioni(TIPOLOGIE, null);
+        }
+
+        function azzeraFiltri() {
+            document.getElementById("cerca").value = "";
+            for (const id of ["filtro-proteina", "filtro-stagione", "filtro-tipologia"]) {
+                document.getElementById(id).value = "*";
+            }
+            document.getElementById("filtro-lavoro").value = "";
+            disegnaElenco();
+        }
+
+        function ordinaPer(campo) {
+            ordinamento = ordinamento.campo === campo
+                ? { campo, crescente: !ordinamento.crescente }
+                : { campo, crescente: true };
+            disegnaElenco();
+        }
+
+        // Valori nulli sempre in fondo, in entrambi i versi: sono i "da sistemare".
+        function confronta(a, b) {
+            const { campo, crescente } = ordinamento;
+            const va = a[campo], vb = b[campo];
+            if (va === null || va === undefined) return 1;
+            if (vb === null || vb === undefined) return -1;
+            const esito = typeof va === "string" ? va.localeCompare(vb, "it") : (va > vb) - (va < vb);
+            return crescente ? esito : -esito;
+        }
+
+        function passaFiltri(p) {
+            const testo = document.getElementById("cerca").value.trim().toLowerCase();
+            const proteina = document.getElementById("filtro-proteina").value;
+            const stagione = document.getElementById("filtro-stagione").value;
+            const tipologia = document.getElementById("filtro-tipologia").value;
+            const lavoro = document.getElementById("filtro-lavoro").value;
+            return (!testo || p.nome.toLowerCase().includes(testo))
+                && (proteina === "*" || (p.proteina ?? "") === proteina)
+                && (stagione === "*" || p.stagione === stagione)
+                && (tipologia === "*" || p.tipologia === tipologia)
+                && (!lavoro || p.adatto_al_lavoro === (lavoro === "si"));
+        }
+
+        function cella(valore) {
+            return valore === null || valore === undefined
+                ? `<td class="assente">—</td>`
+                : `<td>${escapeHtml(valore)}</td>`;
+        }
+
+        // Tutto lato client: sono poche centinaia di righe, filtrare e ordinare
+        // nel browser e' istantaneo e non richiede nuovi endpoint.
+        function disegnaElenco() {
+            document.getElementById("intestazione-elenco").innerHTML = COLONNE.map(c => {
+                const freccia = ordinamento.campo === c.campo ? (ordinamento.crescente ? " ▲" : " ▼") : "";
+                return `<th class="ordinabile" onclick="ordinaPer('${c.campo}')">${c.testo}${freccia}</th>`;
+            }).join("") + "<th>Azioni</th>";
+
+            const visibili = tuttiPiatti.filter(passaFiltri).sort(confronta);
+            document.querySelector("#tabella-piatti tbody").innerHTML = visibili.map(p => `
+                <tr>
+                    <td><span class="${classeProteina(p.proteina)}" style="padding:2px 6px; border-radius:3px">${escapeHtml(p.nome)}</span></td>
+                    ${cella(p.proteina)}
+                    ${cella(p.stagione)}
+                    ${cella(p.tipologia)}
+                    ${cella(p.tempo)}
+                    <td>${p.adatto_al_lavoro ? "✅" : ""}</td>
+                    <td><button class="btn-errore btn-piccolo" onclick="eliminaPiatto(${Number(p.id)})">Elimina</button></td>
+                </tr>`).join("");
+            document.getElementById("conteggio").textContent = `${visibili.length} di ${tuttiPiatti.length} piatti`;
+        }
+
+        async function caricaPiatti() {
+            const res = await fetch("/menu/elenco-piatti");
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return;
+            }
+            tuttiPiatti = await res.json();
+            disegnaElenco();
+        }
+
+        async function eliminaPiatto(id) {
+            const piatto = tuttiPiatti.find(p => p.id === id);
+            if (!confirm(`Sicuro di voler eliminare "${piatto ? piatto.nome : id}"?`)) return;
+
+            const res = await fetch(`/menu/elimina-piatto/${id}`, { method: "DELETE" });
+            // L'esito va controllato: un'eliminazione fallita (es. 409, piatto
+            // usato in un menu salvato) altrimenti sembrerebbe riuscita.
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return;
+            }
+            mostraMessaggio("Piatto eliminato.");
+            await caricaPiatti();
+        }
+
+        preparaFiltri();
+        azzeraFiltri();
+        aggiungiRiga();
         caricaPiatti();
     </script>
 </body>
