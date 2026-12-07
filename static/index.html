@@ -20,11 +20,13 @@
         .contenitore-tabella { max-width: 1200px; margin: 0 auto; }
         .cella-pasto .piatto-card { cursor: pointer; transition: transform 0.1s; }
         .cella-pasto .piatto-card:hover { transform: scale(1.02); z-index: 10; }
-        .piatto-card { padding-right: 25px; }
+        /* Il lucchetto sta in basso a destra, nella riga dei dettagli: cosi' il
+           nome ha tutta la larghezza della scheda invece di andare a capo presto. */
+        .cella-pasto .piatto-card .dettagli { padding-right: 22px; }
         .bloccato { border: 2px dashed var(--ok) !important; }
 
         .lock-btn {
-            position: absolute; top: 4px; right: 4px; background: white; border-radius: 4px;
+            position: absolute; bottom: 3px; right: 3px; background: white; border-radius: 4px;
             width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
             cursor: pointer; font-size: 0.75em; border: 1px solid #ddd; z-index: 10; box-shadow: 0 1px 2px rgba(0,0,0,0.1);
         }
@@ -43,7 +45,8 @@
             .pulsanti button { flex: 1; padding: 10px 8px; }
             /* Su touch non c'e' hover: l'ingrandimento resterebbe "appeso" dopo il tocco. */
             .cella-pasto .piatto-card:hover { transform: none; }
-            .lock-btn { width: 26px; height: 26px; }  /* bersaglio piu' grande per il dito */
+            .lock-btn { width: 24px; height: 24px; }  /* bersaglio piu' grande per il dito */
+            .cella-pasto .piatto-card .dettagli { padding-right: 26px; }
         }
     </style>
 </head>
@@ -116,6 +119,7 @@
         <input type="hidden" id="edit-momento">
         <input type="hidden" id="edit-ruolo">
         <button onclick="salvaPastoManuale()" style="width:100%; margin-bottom:5px">Salva e Blocca</button>
+        <button onclick="nessunContorno()" id="btn-nessun-contorno" class="btn-neutro" style="width:100%; margin-bottom:5px">🚫 Nessun contorno</button>
         <button onclick="rimuoviBlocco()" class="btn-neutro" style="width:100%;">Rimuovi Blocco</button>
     </div>
 
@@ -247,11 +251,15 @@
             return pastiBloccati.findIndex(p => p.giorno === giorno && p.momento === momento && p.ruolo === ruolo);
         }
 
+        // Un blocco con nessuno=true e' la scelta "nessun contorno": bloccato, ma senza piatto.
         function pastoDellaCella(giorno, momento, ruolo) {
             const indice = trovaBlocco(giorno, momento, ruolo);
-            if (indice !== -1) return { pasto: pastiBloccati[indice].piatto, bloccato: true };
+            if (indice !== -1) {
+                const blocco = pastiBloccati[indice];
+                return { pasto: blocco.piatto, bloccato: true, nessuno: Boolean(blocco.nessuno) };
+            }
             const lista = ultimoMenuServer && ultimoMenuServer[giorno] ? ultimoMenuServer[giorno][momento] : [];
-            return { pasto: lista.find(p => ruoloDi(p) === ruolo) || null, bloccato: false };
+            return { pasto: lista.find(p => ruoloDi(p) === ruolo) || null, bloccato: false, nessuno: false };
         }
 
         // giorno, momento e ruolo vengono da costanti, non da dati: sicuri negli attributi.
@@ -268,17 +276,28 @@
                          onclick="apriEditor('${giorno}', '${momento}', '${ruolo}')">${lucchetto}${card.html}</div>`;
         }
 
-        function cellaPasto(giorno, momento) {
-            const pietanza = pastoDellaCella(giorno, momento, "pietanza").pasto;
-            const contorno = pastoDellaCella(giorno, momento, "contorno").pasto;
+        function parteContorno(giorno, momento) {
+            const { pasto, nessuno } = pastoDellaCella(giorno, momento, "contorno");
+            if (nessuno) {
+                // Scelta esplicita: il lucchetto la annulla e torna il contorno generato.
+                return `<div class="segnaposto-contorno nessuno">🚫 nessun contorno
+                    <div class="lock-btn" onclick="toggleBlocco(event, '${giorno}', '${momento}', 'contorno')"
+                         title="Annulla: torna a proporre un contorno">🔒</div></div>`;
+            }
+            if (pasto) return schedaPiatto(giorno, momento, "contorno");
             // Senza contorno (piatto unico, pasto scritto a mano) se ne puo'
-            // comunque aggiungere uno a mano.
-            const parteContorno = contorno
-                ? schedaPiatto(giorno, momento, "contorno")
-                : (pietanza ? `<div class="aggiungi-contorno" onclick="apriEditor('${giorno}', '${momento}', 'contorno')">＋ contorno</div>` : "");
+            // comunque aggiungere uno a mano. "+" semplice e non "＋" (a
+            // larghezza piena): molti font non lo hanno e mostrano un quadratino.
+            const pietanza = pastoDellaCella(giorno, momento, "pietanza").pasto;
+            return pietanza
+                ? `<div class="segnaposto-contorno" onclick="apriEditor('${giorno}', '${momento}', 'contorno')">+ contorno</div>`
+                : "";
+        }
+
+        function cellaPasto(giorno, momento) {
             return `
                 <td class="cella-pasto">
-                    <div class="pasto">${schedaPiatto(giorno, momento, "pietanza")}${parteContorno}</div>
+                    <div class="pasto">${schedaPiatto(giorno, momento, "pietanza")}${parteContorno(giorno, momento)}</div>
                 </td>`;
         }
 
@@ -313,6 +332,7 @@
                 `${GIORNI_NOMI[indice]} - ${momento}${ruolo === "contorno" ? " - contorno" : ""}`;
             // I contorni non hanno una proteina: il campo si nasconde.
             document.getElementById("gruppo-proteina").style.display = ruolo === "contorno" ? "none" : "";
+            document.getElementById("btn-nessun-contorno").style.display = ruolo === "contorno" ? "" : "none";
             document.getElementById("suggerimenti").innerHTML = piattiPerRuolo(ruolo)
                 .map(p => `<option value="${escapeHtml(p.nome)}"></option>`).join("");
 
@@ -361,6 +381,17 @@
             if (indice !== -1) pastiBloccati.splice(indice, 1);
             pastiBloccati.push({ giorno, momento, ruolo, piatto });
 
+            chiudiEditor();
+            renderTable();
+        }
+
+        // "Nessun contorno" e' un blocco senza piatto: il generatore non ne
+        // mette uno (senza_contorno nella richiesta) e al salvataggio non c'e'.
+        function nessunContorno() {
+            const { giorno, momento } = datiEditor();
+            const indice = trovaBlocco(giorno, momento, "contorno");
+            if (indice !== -1) pastiBloccati.splice(indice, 1);
+            pastiBloccati.push({ giorno, momento, ruolo: "contorno", piatto: null, nessuno: true });
             chiudiEditor();
             renderTable();
         }
@@ -455,7 +486,10 @@
                 stagioni: stagioni,
                 tempo_massimo: parseInt(document.getElementById("tempo-massimo").value, 10),
                 data_inizio_settimana: document.getElementById("data-inizio").value,
-                pasti_bloccati: pastiBloccati,
+                // I "nessun contorno" non sono piatti: viaggiano in un campo a parte.
+                pasti_bloccati: pastiBloccati.filter(b => !b.nessuno),
+                senza_contorno: pastiBloccati.filter(b => b.nessuno)
+                    .map(b => ({ giorno: b.giorno, momento: b.momento })),
             };
 
             try {

@@ -195,3 +195,20 @@ def test_un_menu_salvato_prima_dei_contorni_si_legge_come_pietanze(
     pranzo = client.get(f"/menu/settimane/{LUNEDI}").json()["tabella"]["lunedi"]["pranzo"]
 
     assert [p["ruolo"] for p in pranzo] == ["pietanza"]
+
+
+def test_nessun_contorno_dove_l_utente_lo_ha_tolto(
+    client: TestClient, db_popolato: Session,
+) -> None:
+    """Un secondo bloccato riceverebbe un contorno: con senza_contorno non lo riceve."""
+    secondo = db_popolato.query(PiattoDB).filter(PiattoDB.tipologia == "secondo").first()
+    blocco = {"giorno": "martedi", "momento": "cena", "piatto": {
+        "id": secondo.id, "nome": secondo.nome, "proteina": secondo.proteina,
+        "tempo": secondo.tempo, "adatto_al_lavoro": secondo.adatto_al_lavoro,
+        "tipologia": "secondo", "stagione": secondo.stagione}}
+
+    for seme in range(5):
+        random.seed(seme)
+        cena = _menu(client, pasti_bloccati=[blocco],
+                     senza_contorno=[{"giorno": "martedi", "momento": "cena"}])["martedi"]["cena"]
+        assert [p["ruolo"] for p in cena] == ["pietanza"]

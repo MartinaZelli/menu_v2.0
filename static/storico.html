@@ -92,16 +92,20 @@
         // Tabella in sola lettura: per modificare si apre nel generatore,
         // che ha gia' blocchi, editor e salvataggio.
         function cellaSolaLettura(tabella) {
+            const haContorni = GIORNI_KEY.some(g => MOMENTI.some(m => tabella[g][m].some(p => ruoloDi(p) === "contorno")));
             return (giorno, momento) => {
                 const pasti = tabella[giorno][momento];
-                // Uno slot ha la pietanza e di solito un contorno: prima la
-                // pietanza, poi il resto, nell'ordine salvato.
-                const ordinati = [...pasti].sort((a, b) => (ruoloDi(a) === "contorno") - (ruoloDi(b) === "contorno"));
-                const cards = (ordinati.length ? ordinati : [null]).map(p => {
-                    const card = cardPiatto(p);
+                const scheda = (piatto, ruolo) => {
+                    const card = cardPiatto(piatto, ruolo);
                     return `<div class="piatto-card ${card.classi}">${card.html}</div>`;
-                }).join("");
-                return `<td><div class="pasto">${cards}</div></td>`;
+                };
+                const pietanza = pasti.find(p => ruoloDi(p) === "pietanza") || null;
+                const contorno = pasti.find(p => ruoloDi(p) === "contorno");
+                // Riquadro vuoto della stessa altezza dove manca il contorno, per
+                // tenere allineate le righe; non nei menu salvati prima dei contorni.
+                const vuoto = pietanza && haContorni ? `<div class="segnaposto-contorno nessuno">senza contorno</div>` : "";
+                const parteContorno = contorno ? scheda(contorno, "contorno") : vuoto;
+                return `<td><div class="pasto">${scheda(pietanza, "pietanza")}${parteContorno}</div></td>`;
             };
         }
 

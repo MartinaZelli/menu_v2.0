@@ -3,7 +3,7 @@
 :root {
     --primary: #2c3e50; --bg: #f4f7f6; --accent: #3498db; --white: #ffffff;
     --ok: #27ae60; --errore: #e74c3c; --neutro: #95a5a6;
-    --prot-carne-bianca: #d5f5e3; --prot-carne-rossa: #fadbd8;
+    --prot-carne-bianca: #fde3c4; --prot-carne-rossa: #fadbd8;
     --prot-pesce: #d6eaf8; --prot-legumi: #fef9e7;
     --prot-uova: #f5ee8e; --prot-latticini: #ebdef0;
 }
@@ -47,8 +47,17 @@ button.btn-piccolo { padding: 4px 10px; font-size: 0.85em; }
 .tabella-settimana th.col-giorno { width: 10%; }
 .tabella-settimana .data-giorno { font-weight: normal; font-size: 0.8em; }
 
-.piatto-card { position: relative; font-size: 0.85em; min-height: 60px; height: 100%; display: flex; flex-direction: column; justify-content: space-between; border-radius: 4px; border: 1px solid transparent; padding: 4px; box-sizing: border-box; }
-.piatto-card .dettagli { font-size: 0.75em; margin-top: 5px; opacity: 0.8; }
+/* Schede ad ALTEZZA FISSA: tutte le pietanze uguali fra loro, tutti i
+   contorni uguali fra loro, cosi' le righe della settimana restano allineate
+   qualunque sia la lunghezza dei nomi. I nomi troppo lunghi si troncano con
+   "..." (line-clamp) e compaiono interi nel tooltip (attributo title). */
+.piatto-card { position: relative; font-size: 0.85em; display: flex; flex-direction: column; justify-content: space-between; border-radius: 4px; border: 1px solid transparent; padding: 4px 6px; box-sizing: border-box; overflow: hidden; }
+.piatto-card.pietanza { height: 104px; }
+.piatto-card.contorno, .segnaposto-contorno { height: 56px; }
+.piatto-card .nome { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; font-weight: bold; }
+.piatto-card.contorno .nome { -webkit-line-clamp: 2; line-clamp: 2; }
+/* Riga in basso: proteina, tempo, provenienza. Una sola riga, troncata. */
+.piatto-card .dettagli { font-size: 0.75em; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .piatto-card .vuoto { color: #bbb; font-size: 0.9em; }
 /* Segnaposto "Manca ...": nessun piatto in archivio passa i filtri. Deve
    saltare all'occhio come una cella da sistemare, non sembrare un piatto. */
@@ -56,13 +65,13 @@ button.btn-piccolo { padding: 4px 10px; font-size: 0.85em; }
 .piatto-card.manuale { border: 1px dotted #7f8c8d; }
 /* Un pasto = colonna di schede: la pietanza occupa lo spazio, il contorno
    sta sotto, piu' piccolo e con un colore suo (i contorni non hanno proteina). */
-.pasto { display: flex; flex-direction: column; gap: 4px; height: 100%; }
-.pasto .piatto-card { height: auto; }
-.pasto .piatto-card.pietanza { flex: 1; }
-.piatto-card.contorno { min-height: 0; font-size: 0.78em; background: #eef7ee; border-left: 3px solid #7dbb7d; }
+.pasto { display: flex; flex-direction: column; gap: 4px; }
+.piatto-card.contorno { font-size: 0.78em; background: #eef7ee; border-left: 3px solid #7dbb7d; }
 .piatto-card.contorno.manca { border-left: 1px dashed #c0392b; }
-.aggiungi-contorno { font-size: 0.75em; color: #7f8c8d; border: 1px dashed #ccc; border-radius: 4px; padding: 2px; cursor: pointer; }
-.aggiungi-contorno:hover { background: #f4f7f6; }
+/* "+ contorno" e "nessun contorno" occupano lo spazio di un contorno vero. */
+.segnaposto-contorno { display: flex; align-items: center; justify-content: center; gap: 6px; position: relative; font-size: 0.75em; color: #95a5a6; border: 1px dashed #ccc; border-radius: 4px; box-sizing: border-box; cursor: pointer; }
+.segnaposto-contorno:hover { background: #f4f7f6; }
+.segnaposto-contorno.nessuno { border-style: solid; border-color: #e5e8e8; background: #fafafa; cursor: default; }
 
 /* --- Messaggi temporanei al posto di alert() --- */
 #messaggio { position: fixed; bottom: 20px; right: 20px; padding: 12px 18px; border-radius: 6px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.2); z-index: 2000; display: none; max-width: 400px; }
@@ -81,7 +90,11 @@ button.btn-piccolo { padding: 4px 10px; font-size: 0.85em; }
     .tabella-settimana th, .tabella-settimana td { height: auto; padding: 4px; }
     .tabella-settimana th.col-giorno { width: 22%; }
     .tabella-settimana td.momento { font-size: 0.85em; }
-    .piatto-card { min-height: 48px; }
+    /* Colonne piu' larghe (solo pranzo e cena): bastano schede piu' basse. */
+    .piatto-card.pietanza { height: 76px; }
+    .piatto-card .nome { -webkit-line-clamp: 2; line-clamp: 2; }
+    .piatto-card.contorno, .segnaposto-contorno { height: 46px; }
+    .piatto-card.contorno .nome { -webkit-line-clamp: 1; line-clamp: 1; }
 
     /* Tabelle "a schede": ogni riga diventa un riquadro e ogni cella mostra
        la sua etichetta (attributo data-etichetta), perche' l'intestazione

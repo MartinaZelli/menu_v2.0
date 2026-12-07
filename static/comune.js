@@ -108,7 +108,7 @@ function eSegnapostoManca(pasto) {
 // piu' una classe propria e un'icona.
 function cardPiatto(pasto, ruolo = ruoloDi(pasto)) {
     if (!pasto) {
-        return { classi: ruolo, html: `<span class="vuoto">Vuoto</span>` };
+        return { classi: ruolo, html: `<div class="vuoto">Vuoto</div>` };
     }
     if (ruolo === "contorno") {
         // Niente colore della proteina sul contorno: ha il suo stile in comune.css.
@@ -119,28 +119,30 @@ function cardPiatto(pasto, ruolo = ruoloDi(pasto)) {
     return { classi: `pietanza ${card.classi}`, html: card.html };
 }
 
+// Struttura comune: nome in alto (troncato dal CSS dopo 2-3 righe), una
+// riga di dettagli in basso. Il nome intero va nell'attributo title, che il
+// browser mostra al passaggio del mouse.
+function schedaInterna(nome, dettagli) {
+    return `<div class="nome" title="${escapeHtml(nome)}">${escapeHtml(nome)}</div>
+            <div class="dettagli">${dettagli}</div>`;
+}
+
 function cardPerTipo(pasto, icona) {
+    const proteina = pasto.proteina ? `${escapeHtml(pasto.proteina)} · ` : "";
     if (eSegnapostoManca(pasto)) {
-        return {
-            classi: "manca",
-            html: `<div><strong>⚠️ ${icona}${escapeHtml(pasto.nome)}</strong></div>
-                   <div class="dettagli">nessun piatto adatto ai filtri</div>`,
-        };
+        return { classi: "manca", html: schedaInterna(`⚠️ ${pasto.nome}`, "nessun piatto adatto ai filtri") };
     }
     if (pasto.id === ID_SEGNAPOSTO) {
-        const proteina = pasto.proteina ? `<br><em>${escapeHtml(pasto.proteina)}</em>` : "";
+        // Scritto a mano, oppure staccato da un piatto poi modificato o
+        // eliminato: in entrambi i casi non corrisponde all'archivio attuale.
         return {
             classi: `manuale ${classeProteina(pasto.proteina)}`,
-            // Scritto a mano, oppure staccato da un piatto poi modificato o
-            // eliminato: in entrambi i casi non corrisponde all'archivio attuale.
-            html: `<div><strong>${icona}${escapeHtml(pasto.nome)}</strong>${proteina}</div>
-                   <div class="dettagli">📌 fuori archivio</div>`,
+            html: schedaInterna(`${icona}${pasto.nome}`, `${proteina}📌 fuori archivio`),
         };
     }
     return {
         classi: classeProteina(pasto.proteina),
-        html: `<div><strong>${icona}${escapeHtml(pasto.nome)}</strong>${pasto.proteina ? `<br><em>${escapeHtml(pasto.proteina)}</em>` : ""}</div>
-               <div class="dettagli">⏱️ ${escapeHtml(pasto.tempo)} min</div>`,
+        html: schedaInterna(`${icona}${pasto.nome}`, `${proteina}⏱️ ${escapeHtml(pasto.tempo)} min`),
     };
 }
 

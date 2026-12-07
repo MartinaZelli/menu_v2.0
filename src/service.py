@@ -275,8 +275,9 @@ def genera_menu_ordinato(db: Session, richiesta: Richiesta) -> Risposta:
 
     # CONTORNI: dopo le pietanze, perche' dipendono dalla loro tipologia.
     ordine = slot_in_ordine(giorni_nomi)
+    senza_contorno = {f"{s.giorno}_{s.momento}" for s in richiesta.senza_contorno or []}
     bisogno = {slot for slot, piatto in mappa_pasti.items()
-               if vuole_contorno(piatto) and slot not in contorni_bloccati}
+               if vuole_contorno(piatto) and slot not in contorni_bloccati.keys() | senza_contorno}
     giorni_lavorativi_nomi = {g.value.replace("ì", "i") for g in richiesta.giorni_lavorativi}
     pranzi_lavoro = {f"{g}_pranzo" for g in giorni_lavorativi_nomi}
     contorni_db = [p for p in tutti_piatti if p.tipologia == Tipologia.CONTORNO.value]
