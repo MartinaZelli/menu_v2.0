@@ -324,6 +324,14 @@ salvato nel generatore; con `&data=AAAA-MM-GG` lo sposta su un'altra data
 se ne crea una copia. Sotto i 700px di larghezza le pagine passano alla vista
 smartphone (settimana con i giorni sulle righe, tabelle a schede).
 
+Nei menù salvati un clic su un piatto apre i suoi ingredienti per quel pasto
+(ricetta per persona × persone a tavola) e, se il piatto torna in altri pasti
+della settimana (avanzi), il totale da cucinare in una volta. Nel generatore
+le schede si scambiano trascinandole con il mouse (pietanza su pietanza,
+contorno su contorno; non sugli schermi touch). Le date si scrivono
+gg/mm/aaaa in qualunque lingua del browser; tutte le finestre hanno la X in
+alto, che resta visibile mentre il contenuto scorre.
+
 Documentazione interattiva generata da FastAPI: `/docs`.
 
 **Perché le sonde sono due.** Kubernetes reagisce in modo opposto: se fallisce la

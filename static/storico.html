@@ -29,6 +29,18 @@
         }
         .vuoto-grande { color: #7f8c8d; text-align: center; padding: 40px; }
         .per-persone { font-size: 0.7em; font-weight: normal; color: #7f8c8d; }
+        .tabella-settimana .piatto-card.cliccabile { cursor: pointer; }
+        .tabella-settimana .piatto-card.cliccabile:hover { outline: 2px solid var(--accent); }
+
+        /* Finestra della ricetta di un pasto */
+        #dialogo-ricetta { width: 480px; }
+        #dialogo-ricetta .sottotitolo { font-size: 0.85em; color: #7f8c8d; margin: 0 0 10px; }
+        #dialogo-ricetta table { width: 100%; border-collapse: collapse; font-size: 0.95em; }
+        #dialogo-ricetta th, #dialogo-ricetta td { padding: 5px 6px; border-bottom: 1px dotted #ddd; text-align: right; }
+        #dialogo-ricetta th { font-size: 0.8em; color: #7f8c8d; font-weight: normal; }
+        #dialogo-ricetta th:first-child, #dialogo-ricetta td:first-child { text-align: left; }
+        #dialogo-ricetta td.evidenza { font-weight: bold; }
+        #dialogo-ricetta .nota { font-size: 0.85em; color: #7f8c8d; margin: 12px 0 0; }
     </style>
 </head>
 <body>
@@ -97,9 +109,13 @@
             const haContorni = GIORNI_KEY.some(g => MOMENTI.some(m => tabella[g][m].some(p => ruoloDi(p) === "contorno")));
             return (giorno, momento) => {
                 const pasti = tabella[giorno][momento];
+                // Un piatto si clicca per vederne gli ingredienti (apriRicetta).
                 const scheda = (piatto, ruolo) => {
                     const card = cardPiatto(piatto, ruolo);
-                    return `<div class="piatto-card ${card.classi}">${card.html}</div>`;
+                    const clic = piatto
+                        ? `onclick="apriRicetta('${giorno}', '${momento}', '${ruolo}')" title="Ingredienti di questo pasto"`
+                        : "";
+                    return `<div class="piatto-card ${card.classi} ${piatto ? "cliccabile" : ""}" ${clic}>${card.html}</div>`;
                 };
                 const pietanza = pasti.find(p => ruoloDi(p) === "pietanza") || null;
                 const contorno = pasti.find(p => ruoloDi(p) === "contorno");
@@ -135,8 +151,8 @@
                 </div>
                 <div class="testata">
                     <div class="copia">
-                        <label for="data-copia">📋 Usa questo menu dal</label>
-                        <input type="date" id="data-copia" value="${formattaDataLocale(new Date())}">
+                        <label>📋 Usa questo menu dal</label>
+                        ${htmlCampoData("data-copia", formattaDataLocale(new Date()))}
                         <button class="btn-piccolo" onclick="copiaSuData()">Apri la copia</button>
                     </div>
                 </div>
@@ -144,6 +160,7 @@
                     <thead>${testa}</thead>
                     <tbody>${corpo}</tbody>
                 </table>`;
+            preparaCampoData("data-copia");
         }
 
         // Apre il generatore con il menu spostato sulla nuova data (per
@@ -154,6 +171,119 @@
             if (!destinazione || !selezionata) return;
             const parametri = new URLSearchParams({ settimana: selezionata, data: destinazione });
             location.href = `index.html?${parametri}`;
+        }
+
+        // --- Ingredienti di un pasto -----------------------------------------
+        // Cliccando un piatto si vede cosa serve per cucinarlo QUEL giorno:
+        // la ricetta (per una persona) moltiplicata per le persone del pasto.
+        // Se lo stesso piatto torna in altri pasti della settimana (gli avanzi
+        // del generatore) c'e' anche il totale, per chi lo cucina una volta sola.
+
+        // Ricette dell'archivio, caricate al primo clic e poi tenute.
+        let ricetteArchivio = null;
+
+        async function ricetteDellArchivio() {
+            if (ricetteArchivio) return ricetteArchivio;
+            const res = await fetch("/menu/ricette");
+            if (!res.ok) throw new Error(await messaggioErrore(res));
+            ricetteArchivio = await res.json();
+            return ricetteArchivio;
+        }
+
+        function personeDelPasto(settimana, giorno, momento) {
+            const eccezione = settimana.presenze.find(p => p.giorno === giorno && p.momento === momento);
+            return eccezione ? eccezione.persone : settimana.persone;
+        }
+
+        // Stesso piatto: stesso id d'archivio; per i pasti fuori archivio
+        // (id sentinella) stesso nome.
+        function stessoPiatto(a, b) {
+            if (a.id !== ID_SEGNAPOSTO || b.id !== ID_SEGNAPOSTO) return a.id === b.id;
+            return a.nome.trim().toLowerCase() === b.nome.trim().toLowerCase();
+        }
+
+        // Tutti i pasti della settimana con quel piatto nello stesso ruolo, in ordine.
+        function pastiConIlPiatto(settimana, piatto, ruolo) {
+            const pasti = [];
+            for (const giorno of chiaviInOrdine(dataDaIso(settimana.data_inizio_settimana))) {
+                for (const momento of MOMENTI) {
+                    const altro = settimana.tabella[giorno][momento].find(p => ruoloDi(p) === ruolo);
+                    if (altro && stessoPiatto(altro, piatto)) {
+                        pasti.push({ giorno, momento, persone: personeDelPasto(settimana, giorno, momento) });
+                    }
+                }
+            }
+            return pasti;
+        }
+
+        function nomePasto(giorno, momento) {
+            return `${GIORNI_NOMI[GIORNI_KEY.indexOf(giorno)]} ${momento}`;
+        }
+
+        async function apriRicetta(giorno, momento, ruolo) {
+            const settimana = settimanaAperta;
+            const piatto = settimana && settimana.tabella[giorno][momento].find(p => ruoloDi(p) === ruolo);
+            if (!piatto) return;
+            let ricetta = [];
+            if (piatto.id === ID_SEGNAPOSTO) {
+                ricetta = piatto.ingredienti || [];
+            } else {
+                try {
+                    ricetta = (await ricetteDellArchivio())[piatto.id] || [];
+                } catch (errore) {
+                    mostraMessaggio(errore.message, "errore");
+                    return;
+                }
+            }
+            mostraRicetta(piatto, ricetta, { giorno, momento, persone: personeDelPasto(settimana, giorno, momento) },
+                          pastiConIlPiatto(settimana, piatto, ruolo));
+        }
+
+        // Corpo della finestra quando non c'e' una ricetta da mostrare.
+        function senzaRicetta(piatto) {
+            if (eSegnapostoManca(piatto)) return "<p>Segnaposto del generatore: nessun piatto adatto ai filtri.</p>";
+            if (piatto.id === ID_SEGNAPOSTO) return "<p>Pasto scritto a mano senza ingredienti.</p>";
+            return `<p>Questo piatto non ha ancora ingredienti: aggiungili in
+                <a href="piatti.html">Gestione piatti</a> con ✏️ Modifica.</p>`;
+        }
+
+        function tabellaRicetta(ricetta, persone, porzioniSettimana) {
+            const conQuantita = ricetta.filter(r => r.quantita !== null);
+            if (!conQuantita.length) return "";
+            const colonnaSettimana = porzioniSettimana !== null;
+            const righe = conQuantita.map(r => `<tr>
+                <td>${escapeHtml(r.nome)}</td>
+                <td>${escapeHtml(formattaQuantita(r.quantita, r.unita))}</td>
+                <td class="${colonnaSettimana ? "" : "evidenza"}">${escapeHtml(formattaQuantita(r.quantita * persone, r.unita))}</td>
+                ${colonnaSettimana ? `<td class="evidenza">${escapeHtml(formattaQuantita(r.quantita * porzioniSettimana, r.unita))}</td>` : ""}
+            </tr>`).join("");
+            return `<table>
+                <thead><tr><th>Ingrediente</th><th>a persona</th><th>questo pasto (👤 ${Number(persone)})</th>
+                    ${colonnaSettimana ? `<th>tutti i pasti (${Number(porzioniSettimana)} porzioni)</th>` : ""}</tr></thead>
+                <tbody>${righe}</tbody></table>`;
+        }
+
+        function mostraRicetta(piatto, ricetta, pasto, pastiUguali) {
+            const dialogo = finestra("dialogo-ricetta");
+            const aTavola = pasto.persone === 0 ? "nessuno a tavola" : `👤 ${Number(pasto.persone)}`;
+            // Totale solo se il piatto torna in altri pasti con qualcuno a tavola.
+            const porzioni = pastiUguali.reduce((somma, p) => somma + p.persone, 0);
+            const ripetuto = pastiUguali.length > 1 && porzioni > pasto.persone;
+            const dispensa = ricetta.filter(r => r.quantita === null).map(r => escapeHtml(r.nome));
+            const corpo = ricetta.length
+                ? `${tabellaRicetta(ricetta, pasto.persone, ripetuto ? porzioni : null)}
+                   ${dispensa.length ? `<p class="nota">Dalla dispensa: ${dispensa.join(", ")}</p>` : ""}
+                   ${ripetuto ? `<p class="nota">Lo stesso piatto è in: ${pastiUguali.map(p =>
+                        `${escapeHtml(nomePasto(p.giorno, p.momento))} (👤 ${Number(p.persone)})`).join(", ")}.
+                        Se lo cucini una volta sola, servono le quantità dell'ultima colonna.</p>` : ""}
+                   ${piatto.id === ID_SEGNAPOSTO ? "" : `<p class="nota">Quantità dalla ricetta attuale dell'archivio.</p>`}`
+                : senzaRicetta(piatto);
+            dialogo.innerHTML = `${testataFinestra(escapeHtml(piatto.nome))}
+                <div class="corpo-finestra">
+                    <p class="sottotitolo">${escapeHtml(nomePasto(pasto.giorno, pasto.momento))} · ${aTavola}</p>
+                    ${corpo}
+                </div>`;
+            dialogo.showModal();
         }
 
         // La lista salvata con il menu. Le settimane salvate prima della 1.2.0

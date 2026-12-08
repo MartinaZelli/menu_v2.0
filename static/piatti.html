@@ -29,6 +29,16 @@
         #righe-nuove button.aperta { background: var(--accent); }
         .azioni-form { display: flex; gap: 10px; margin-top: 10px; align-items: center; }
 
+        /* "Aggiungi piatti" chiuso finche' non serve: <details> apre e chiude
+           da solo, senza JavaScript. Il segno a destra dice cosa fa il clic. */
+        #pannello-aggiungi > summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; user-select: none; }
+        #pannello-aggiungi > summary::-webkit-details-marker { display: none; }
+        #pannello-aggiungi > summary h2 { margin: 0; }
+        #pannello-aggiungi > summary .segno { font-size: 1.6em; line-height: 1; width: 1.2em; text-align: center; border-radius: 50%; background: var(--accent); color: white; }
+        #pannello-aggiungi > summary .segno::before { content: "+"; }
+        #pannello-aggiungi[open] > summary .segno::before { content: "−"; }
+        #pannello-aggiungi[open] > summary { margin-bottom: 14px; }
+
         /* --- Elenco --- */
         .filtri { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; align-items: center; }
         .filtri input[type=search] { flex: 1; min-width: 200px; }
@@ -41,10 +51,9 @@
 
         /* Finestra di modifica: <dialog> nativo, con showModal() il browser
            gestisce da solo sfondo, focus e chiusura con Esc. */
-        #dialogo-modifica { border: none; border-radius: 12px; padding: 20px; width: 480px; max-width: calc(100vw - 40px); max-height: 90vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+        #dialogo-modifica { width: 480px; }
         #dialogo-modifica .sezione-ingredienti { border-top: 1px solid #eee; margin-top: 14px; padding-top: 10px; }
         #tabella-piatti td.senza-ricetta { color: #d35400; }
-        #dialogo-modifica::backdrop { background: rgba(0,0,0,0.4); }
         #dialogo-modifica .campi { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; }
         #dialogo-modifica .campi input[type=text], #dialogo-modifica .campi select, #dialogo-modifica .campi input[type=number] { width: 100%; box-sizing: border-box; }
         #dialogo-modifica .nota { font-size: 0.8em; color: #7f8c8d; margin: 12px 0; }
@@ -69,8 +78,8 @@
     <nav class="nav" id="nav"></nav>
 
     <div class="container">
-        <div class="pannello">
-            <h2>➕ Aggiungi piatti</h2>
+        <details class="pannello" id="pannello-aggiungi">
+            <summary title="Apri o chiudi"><h2>➕ Aggiungi piatti</h2><span class="segno" aria-hidden="true"></span></summary>
             <table class="a-schede">
                 <thead>
                     <tr><th>Nome</th><th>Proteina</th><th>Stagione</th><th>Tipologia</th><th>Minuti</th><th>Per lavoro</th><th>Ingredienti</th><th></th></tr>
@@ -83,7 +92,7 @@
                 <span class="conteggio">Si salvano tutte le righe insieme: se una è sbagliata non entra nessuna.
                     Gli ingredienti sono facoltativi: si possono aggiungere anche dopo, con ✏️ Modifica.</span>
             </div>
-        </div>
+        </details>
 
         <div class="pannello">
             <h2>📋 Piatti in archivio</h2>
@@ -112,8 +121,10 @@
         </div>
     </div>
 
-    <dialog id="dialogo-modifica">
-        <h3 style="margin-top:0">✏️ Modifica piatto</h3>
+    <dialog id="dialogo-modifica" class="finestra">
+        <div class="testata-finestra"><h3>✏️ Modifica piatto</h3>
+            <button type="button" class="chiudi-x" title="Chiudi" aria-label="Chiudi" onclick="chiudiModifica()">✕</button></div>
+        <div class="corpo-finestra">
         <div class="campi">
             <label for="mod-nome">Nome</label><input type="text" id="mod-nome">
             <label for="mod-proteina">Proteina</label><select id="mod-proteina"></select>
@@ -132,6 +143,7 @@
         <div class="bottoni">
             <button class="btn-neutro" onclick="chiudiModifica()">Annulla</button>
             <button class="btn-ok" onclick="salvaModifica()">💾 Salva</button>
+        </div>
         </div>
     </dialog>
 
@@ -545,6 +557,10 @@
         preparaFiltri();
         azzeraFiltri();
         aggiungiRiga();
+        // Aprendo "Aggiungi piatti" si puo' scrivere subito il nome.
+        document.getElementById("pannello-aggiungi").addEventListener("toggle", evento => {
+            if (evento.target.open) righeDelForm()[0].querySelector("[data-campo=nome]").focus();
+        });
         caricaPiatti();
         caricaCatalogo();
     </script>

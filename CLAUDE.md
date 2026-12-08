@@ -88,6 +88,10 @@ applicazione. Nessun template engine, nessun build step per il frontend.
 **Frontend:** quattro pagine (`index.html` generatore, `piatti.html` archivio
 con le ricette, `storico.html` menu salvati, `ingredienti.html` catalogo) e il codice condiviso in `static/comune.js` +
 `static/comune.css` (script normale, non modulo ES: le funzioni sono globali).
+Finestre: `<dialog class="finestra">` con `testataFinestra()` (X fissa in
+alto) e il contenuto in `.corpo-finestra`. Date: `htmlCampoData()` +
+`preparaCampoData()`, testo gg/mm/aaaa davanti a un `<input type="date">`
+invisibile che tiene il valore ISO (chi legge la data usa quello).
 Ogni valore dal database che finisce in `innerHTML` passa da `escapeHtml()`;
 le date si calcolano in ora locale, mai con `toISOString()`. Sotto i 700px
 (`VISTA_COMPATTA`) la settimana si disegna con i giorni sulle righe. I file

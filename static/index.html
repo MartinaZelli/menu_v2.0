@@ -24,6 +24,10 @@
            nome ha tutta la larghezza della scheda invece di andare a capo presto. */
         .cella-pasto .piatto-card .dettagli { padding-right: 22px; }
         .bloccato { border: 2px dashed var(--ok) !important; }
+        /* Trascinamento: la scheda presa si sbiadisce, quella sotto il mouse si evidenzia. */
+        .cella-pasto [draggable=true] { cursor: grab; }
+        .in-trascinamento { opacity: 0.4; }
+        .bersaglio { outline: 3px solid var(--accent); outline-offset: 1px; }
 
         .lock-btn {
             position: absolute; bottom: 3px; right: 3px; background: white; border-radius: 4px;
@@ -32,11 +36,7 @@
         }
         .lock-btn:hover { transform: scale(1.1); }
 
-        #modal-editor {
-            display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            background: white; padding: 25px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); z-index: 1000;
-            width: 440px; max-width: calc(100vw - 40px); max-height: 90vh; overflow-y: auto; box-sizing: border-box;
-        }
+        #modal-editor { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: white; z-index: 1000; width: 440px; }
         #modal-editor .filter-group > input, #modal-editor .filter-group > select { width: 100%; box-sizing: border-box; }
         #modal-editor .sezione { border-top: 1px solid #eee; padding-top: 10px; margin-bottom: 12px; }
         #modal-editor .nota { font-size: 0.8em; color: #7f8c8d; margin: 4px 0 8px; }
@@ -85,8 +85,8 @@
             </select>
         </div>
         <div class="filter-group">
-            <label for="data-inizio">Dal giorno</label>
-            <input type="date" id="data-inizio" onchange="cambiaData()">
+            <label>Dal giorno</label>
+            <div id="contenitore-data"></div>
         </div>
         <div class="filter-group">
             <label for="persone">Persone</label>
@@ -108,8 +108,10 @@
     </div>
 
     <div class="overlay" id="overlay" onclick="chiudiEditor()"></div>
-    <div id="modal-editor">
-        <h3 id="modal-titolo" style="margin-top:0">Blocca Pasto</h3>
+    <div id="modal-editor" class="finestra">
+        <div class="testata-finestra"><h3 id="modal-titolo">Blocca Pasto</h3>
+            <button type="button" class="chiudi-x" title="Chiudi" aria-label="Chiudi" onclick="chiudiEditor()">✕</button></div>
+        <div class="corpo-finestra">
         <div class="filter-group" style="margin-bottom: 10px;">
             <label for="edit-nome">Cosa vuoi mangiare?</label>
             <input type="text" id="edit-nome" list="suggerimenti" placeholder="Scrivi o scegli dall'archivio" oninput="aggiornaEditorPerNome()">
@@ -159,6 +161,7 @@
         <button onclick="salvaPastoManuale()" id="btn-salva-pasto" style="width:100%; margin-bottom:5px">Salva e Blocca</button>
         <button onclick="nessunContorno()" id="btn-nessun-contorno" class="btn-neutro" style="width:100%; margin-bottom:5px">🚫 Nessun contorno</button>
         <button onclick="rimuoviBlocco()" class="btn-neutro" style="width:100%;">Rimuovi Blocco</button>
+        </div>
     </div>
 
     <script src="comune.js"></script>
@@ -180,6 +183,10 @@
         let presenze = {};
 
         window.onload = async () => {
+            document.getElementById("contenitore-data").innerHTML = htmlCampoData("data-inizio");
+            preparaCampoData("data-inizio");
+            document.getElementById("data-inizio").addEventListener("change", cambiaData);
+
             const parametri = new URLSearchParams(location.search);
             const daAprire = parametri.get("settimana");
             const caricata = daAprire ? await caricaSettimanaSalvata(daAprire) : false;
@@ -190,7 +197,7 @@
             // cambiando la data a mano.
             const destinazione = parametri.get("data");
             if (caricata && destinazione) {
-                document.getElementById("data-inizio").value = destinazione;
+                impostaCampoData("data-inizio", destinazione);
                 cambiaData();
             }
 
@@ -222,7 +229,7 @@
         }
 
         function impostaData(data) {
-            document.getElementById("data-inizio").value = formattaDataLocale(data);
+            impostaCampoData("data-inizio", formattaDataLocale(data));
             dataCorrente = data;
         }
 
@@ -322,6 +329,7 @@
                        title="${bloccato ? "Sblocca" : "Blocca"}">${bloccato ? "🔒" : "🔓"}</div>`
                 : "";
             return `<div class="piatto-card ${card.classi} ${bloccato ? "bloccato" : ""}"
+                         ${attributiTrascinamento(giorno, momento, ruolo, Boolean(pasto))}
                          onclick="apriEditor('${giorno}', '${momento}', '${ruolo}')">${lucchetto}${card.html}</div>`;
         }
 
@@ -339,8 +347,83 @@
             // larghezza piena): molti font non lo hanno e mostrano un quadratino.
             const pietanza = pastoDellaCella(giorno, momento, "pietanza").pasto;
             return pietanza
-                ? `<div class="segnaposto-contorno" onclick="apriEditor('${giorno}', '${momento}', 'contorno')">+ contorno</div>`
+                ? `<div class="segnaposto-contorno" ${attributiTrascinamento(giorno, momento, "contorno", false)}
+                        onclick="apriEditor('${giorno}', '${momento}', 'contorno')">+ contorno</div>`
                 : "";
+        }
+
+        // --- Trascinamento: scambiare due piatti ------------------------------
+        // Si trascina una scheda su un'altra dello STESSO ruolo (pietanza su
+        // pietanza, contorno su contorno o su "+ contorno") e i due piatti si
+        // scambiano. Il lucchetto viaggia con il piatto; le persone restano al
+        // pasto, perche' dicono chi c'e' a tavola, non cosa si mangia.
+        // HTML5 drag and drop: con il mouse, non con il dito (sugli smartphone
+        // i browser non lo emettono).
+        let trascinato = null;
+
+        function attributiTrascinamento(giorno, momento, ruolo, haPiatto) {
+            const cella = `'${giorno}', '${momento}', '${ruolo}'`;
+            const sorgente = haPiatto
+                ? `draggable="true" ondragstart="inizioTrascinamento(event, ${cella})" ondragend="fineTrascinamento()"`
+                : "";
+            return `${sorgente} ondragover="sopraBersaglio(event, '${ruolo}')"
+                    ondragleave="event.currentTarget.classList.remove('bersaglio')"
+                    ondrop="rilascio(event, ${cella})"`;
+        }
+
+        function inizioTrascinamento(evento, giorno, momento, ruolo) {
+            trascinato = { giorno, momento, ruolo };
+            // Firefox non avvia il trascinamento senza un dato associato.
+            evento.dataTransfer.setData("text/plain", `${giorno}_${momento}_${ruolo}`);
+            evento.dataTransfer.effectAllowed = "move";
+            evento.currentTarget.classList.add("in-trascinamento");
+        }
+
+        function fineTrascinamento() {
+            trascinato = null;
+            for (const el of document.querySelectorAll(".in-trascinamento, .bersaglio")) {
+                el.classList.remove("in-trascinamento", "bersaglio");
+            }
+        }
+
+        // preventDefault() e' cio' che dice al browser "qui si puo' rilasciare".
+        function sopraBersaglio(evento, ruolo) {
+            if (!trascinato || trascinato.ruolo !== ruolo) return;
+            evento.preventDefault();
+            evento.dataTransfer.dropEffect = "move";
+            evento.currentTarget.classList.add("bersaglio");
+        }
+
+        function rilascio(evento, giorno, momento, ruolo) {
+            evento.preventDefault();
+            const da = trascinato;
+            fineTrascinamento();
+            if (!da || da.ruolo !== ruolo) return;
+            scambiaPiatti(da, { giorno, momento, ruolo });
+        }
+
+        function scambiaPiatti(da, a) {
+            if (da.giorno === a.giorno && da.momento === a.momento) return;
+            const primo = pastoDellaCella(da.giorno, da.momento, da.ruolo);
+            const secondo = pastoDellaCella(a.giorno, a.momento, a.ruolo);
+            if (primo.nessuno || secondo.nessuno) return;
+            scriviCella(da, secondo.pasto, secondo.bloccato);
+            scriviCella(a, primo.pasto, primo.bloccato);
+            renderTable();
+        }
+
+        // Mette un piatto (o nessuno) in una cella, bloccato o no. Un piatto
+        // bloccato vive in pastiBloccati, uno libero nella tabella del server:
+        // si aggiornano entrambi, cosi' la cella non mostra un piatto vecchio.
+        function scriviCella({ giorno, momento, ruolo }, pasto, bloccato) {
+            const indice = trovaBlocco(giorno, momento, ruolo);
+            if (indice !== -1) pastiBloccati.splice(indice, 1);
+            if (pasto && bloccato) pastiBloccati.push({ giorno, momento, ruolo, piatto: pasto });
+            if (!ultimoMenuServer) {
+                ultimoMenuServer = Object.fromEntries(GIORNI_KEY.map(g => [g, { pranzo: [], cena: [] }]));
+            }
+            const altri = ultimoMenuServer[giorno][momento].filter(p => ruoloDi(p) !== ruolo);
+            ultimoMenuServer[giorno][momento] = pasto ? [...altri, { ...pasto, ruolo }] : altri;
         }
 
         // --- Persone ---------------------------------------------------------

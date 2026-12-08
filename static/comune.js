@@ -50,6 +50,83 @@ function descriviData(data) {
     return data.toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 }
 
+// --- Campo data gg/mm/aaaa ---------------------------------------------------
+// <input type="date"> mostra la data nel formato della lingua del BROWSER, non
+// della pagina: con un browser in inglese diventa mm/dd/yyyy, e lang="it" non
+// basta a cambiarlo. Il campo visibile e' quindi un testo gg/mm/aaaa; accanto
+// c'e' un <input type="date"> invisibile che tiene il valore AAAA-MM-GG (quello
+// che leggono il resto della pagina e il server) e apre il calendario.
+
+function testoDaIso(iso) {
+    if (!iso) return "";
+    const [anno, mese, giorno] = iso.split("-");
+    return `${giorno}/${mese}/${anno}`;
+}
+
+// "8/12/2026" o "08/12/2026" -> "2026-12-08"; null se non e' una data vera
+// (31/02 compreso: new Date la farebbe scivolare al 3 marzo).
+function isoDaTesto(testo) {
+    const parti = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(testo.trim());
+    if (!parti) return null;
+    const [giorno, mese, anno] = parti.slice(1).map(Number);
+    const data = new Date(anno, mese - 1, giorno);
+    if (data.getFullYear() !== anno || data.getMonth() !== mese - 1 || data.getDate() !== giorno) return null;
+    return formattaDataLocale(data);
+}
+
+// Mentre si scrive: solo cifre, le barre le mette il campo.
+function mascheraData(testo) {
+    const cifre = testo.replace(/\D/g, "").slice(0, 8);
+    return [cifre.slice(0, 2), cifre.slice(2, 4), cifre.slice(4)].filter(Boolean).join("/");
+}
+
+// HTML del campo. idValore e' l'id dell'input invisibile con il valore ISO:
+// chi legge la data continua a usare document.getElementById(idValore).value.
+function htmlCampoData(idValore, iso = "") {
+    return `<span class="campo-data">
+        <input type="text" inputmode="numeric" placeholder="gg/mm/aaaa" maxlength="10" autocomplete="off"
+               value="${escapeHtml(testoDaIso(iso))}" aria-label="Data (gg/mm/aaaa)">
+        <button type="button" class="btn-neutro btn-piccolo" title="Apri il calendario">📅</button>
+        <input type="date" id="${idValore}" value="${escapeHtml(iso)}" tabindex="-1" aria-hidden="true">
+    </span>`;
+}
+
+// Collega testo, calendario e valore. Un cambio valido (scritto o scelto dal
+// calendario) arriva all'input invisibile come evento "change": chi ascolta
+// quello (es. onchange="cambiaData()") non deve sapere nulla del testo.
+function preparaCampoData(idValore) {
+    const valore = document.getElementById(idValore);
+    const campo = valore.closest(".campo-data");
+    const testo = campo.querySelector("input[type=text]");
+    testo.addEventListener("input", () => { testo.value = mascheraData(testo.value); });
+    testo.addEventListener("change", () => {
+        const iso = isoDaTesto(testo.value);
+        if (!iso) {
+            mostraMessaggio("Data non valida: scrivila come gg/mm/aaaa.", "errore");
+            testo.value = testoDaIso(valore.value);  // torna all'ultima data buona
+            return;
+        }
+        testo.value = testoDaIso(iso);
+        if (iso === valore.value) return;
+        valore.value = iso;
+        valore.dispatchEvent(new Event("change"));
+    });
+    valore.addEventListener("change", () => { testo.value = testoDaIso(valore.value); });
+    campo.querySelector("button").addEventListener("click", () => {
+        // showPicker() apre il calendario nativo (Chrome 99+, Firefox 101+,
+        // Safari 16+). Dove manca resta il campo di testo.
+        if (typeof valore.showPicker === "function") valore.showPicker();
+        else testo.focus();
+    });
+}
+
+// Per impostare la data da codice: aggiorna valore e testo, senza "change".
+function impostaCampoData(idValore, iso) {
+    const valore = document.getElementById(idValore);
+    valore.value = iso;
+    valore.closest(".campo-data").querySelector("input[type=text]").value = testoDaIso(iso);
+}
+
 // La settimana puo' partire da qualunque giorno: le chiavi della tabella
 // restano i nomi dei giorni, cambia l'ordine (stessa logica di giorni_dal()
 // in src/service.py). Restituisce gli indici 0..6 in GIORNI_KEY.
@@ -352,15 +429,31 @@ function sezioneLista(titolo, voci) {
     return `<h4>${titolo}</h4><ul>${voci.join("")}</ul>`;
 }
 
-// <dialog> creato una volta e riusato: il generatore e lo storico lo aprono
-// allo stesso modo. Ogni testo dal database passa da escapeHtml().
-function mostraListaSpesa(lista) {
-    let dialogo = document.getElementById("dialogo-lista");
+// --- Finestre -----------------------------------------------------------------
+
+// <dialog> creato al primo uso e poi riusato (stile .finestra in comune.css).
+function finestra(id) {
+    let dialogo = document.getElementById(id);
     if (!dialogo) {
         dialogo = document.createElement("dialog");
-        dialogo.id = "dialogo-lista";
+        dialogo.id = id;
+        dialogo.className = "finestra";
         document.body.appendChild(dialogo);
     }
+    return dialogo;
+}
+
+// Testata con titolo e X: resta in vista mentre il contenuto scorre.
+// titoloHtml deve essere gia' sicuro (passato da escapeHtml dove serve).
+function testataFinestra(titoloHtml) {
+    return `<div class="testata-finestra"><h3>${titoloHtml}</h3>
+        <button type="button" class="chiudi-x" title="Chiudi" aria-label="Chiudi"
+                onclick="this.closest('dialog').close()">✕</button></div>`;
+}
+
+// Ogni testo dal database passa da escapeHtml().
+function mostraListaSpesa(lista) {
+    const dialogo = finestra("dialogo-lista");
     const creata = new Date(lista.creata_il).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" });
     const comprare = lista.comprare.map(v =>
         `<li><span>${escapeHtml(v.nome)}</span><strong>${escapeHtml(formattaQuantita(v.quantita, v.unita))}</strong></li>`);
@@ -369,18 +462,17 @@ function mostraListaSpesa(lista) {
         `<li><span>${escapeHtml(v.nome)}</span><span>${Number(v.porzioni)} porzioni</span></li>`);
     const vuota = !comprare.length && !dispensa.length && !senza.length;
 
-    dialogo.innerHTML = `
-        <h3>🛒 Lista della spesa</h3>
-        <p class="sottotitolo">Settimana dal ${escapeHtml(descriviData(dataDaIso(lista.data_inizio)))} · creata il ${escapeHtml(creata)}</p>
-        ${vuota ? `<p>La lista è vuota: nessun pasto ha persone a tavola.</p>` : ""}
-        ${sezioneLista("Da comprare", comprare)}
-        ${sezioneLista("Controlla in dispensa", dispensa)}
-        ${sezioneLista("Pasti senza ingredienti (da aggiungere a mano)", senza)}
-        <div class="bottoni">
-            <button class="btn-neutro" data-azione="copia">📋 Copia</button>
-            <button data-azione="chiudi">Chiudi</button>
+    dialogo.innerHTML = `${testataFinestra("🛒 Lista della spesa")}
+        <div class="corpo-finestra">
+            <p class="sottotitolo">Settimana dal ${escapeHtml(descriviData(dataDaIso(lista.data_inizio)))} · creata il ${escapeHtml(creata)}</p>
+            ${vuota ? `<p>La lista è vuota: nessun pasto ha persone a tavola.</p>` : ""}
+            ${sezioneLista("Da comprare", comprare)}
+            ${sezioneLista("Controlla in dispensa", dispensa)}
+            ${sezioneLista("Pasti senza ingredienti (da aggiungere a mano)", senza)}
+            <div class="bottoni">
+                <button class="btn-neutro" data-azione="copia">📋 Copia</button>
+            </div>
         </div>`;
-    dialogo.querySelector("[data-azione=chiudi]").onclick = () => dialogo.close();
     dialogo.querySelector("[data-azione=copia]").onclick = async () => {
         try {
             await navigator.clipboard.writeText(testoListaSpesa(lista));

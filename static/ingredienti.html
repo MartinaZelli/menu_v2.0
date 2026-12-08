@@ -24,9 +24,7 @@
         .filtri input[type=search] { flex: 1; min-width: 200px; }
         .conteggio { font-size: 0.85em; color: #7f8c8d; }
 
-        dialog { border: none; border-radius: 12px; padding: 20px; width: 400px; max-width: calc(100vw - 40px); box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
-        dialog::backdrop { background: rgba(0,0,0,0.4); }
-        dialog h3 { margin-top: 0; }
+        dialog.finestra { width: 400px; }
         dialog .campi { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; }
         dialog .campi input[type=text], dialog .campi select { width: 100%; box-sizing: border-box; }
         dialog .nota { font-size: 0.85em; color: #7f8c8d; margin: 12px 0; }
@@ -70,8 +68,10 @@
         </div>
     </div>
 
-    <dialog id="dialogo-modifica">
-        <h3>✏️ Modifica ingrediente</h3>
+    <dialog id="dialogo-modifica" class="finestra">
+        <div class="testata-finestra"><h3>✏️ Modifica ingrediente</h3>
+            <button type="button" class="chiudi-x" title="Chiudi" aria-label="Chiudi" onclick="chiudi('dialogo-modifica')">✕</button></div>
+        <div class="corpo-finestra">
         <div class="campi">
             <label for="mod-nome">Nome</label><input type="text" id="mod-nome">
             <label for="mod-unita">Unità</label><select id="mod-unita"></select>
@@ -84,10 +84,13 @@
             <button class="btn-neutro" onclick="chiudi('dialogo-modifica')">Annulla</button>
             <button class="btn-ok" onclick="salvaModifica()">💾 Salva</button>
         </div>
+        </div>
     </dialog>
 
-    <dialog id="dialogo-unisci">
-        <h3>🔀 Unisci ingrediente</h3>
+    <dialog id="dialogo-unisci" class="finestra">
+        <div class="testata-finestra"><h3>🔀 Unisci ingrediente</h3>
+            <button type="button" class="chiudi-x" title="Chiudi" aria-label="Chiudi" onclick="chiudi('dialogo-unisci')">✕</button></div>
+        <div class="corpo-finestra">
         <p id="unisci-testo"></p>
         <div class="campi">
             <label for="unisci-verso">Unisci a</label><select id="unisci-verso"></select>
@@ -99,6 +102,7 @@
         <div class="bottoni">
             <button class="btn-neutro" onclick="chiudi('dialogo-unisci')">Annulla</button>
             <button class="btn-ok" onclick="confermaUnione()">🔀 Unisci</button>
+        </div>
         </div>
     </dialog>
 

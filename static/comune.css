@@ -92,12 +92,31 @@ button.btn-piccolo { padding: 4px 10px; font-size: 0.85em; }
 .riga-ingrediente .stato-ingrediente.nuovo { color: #d35400; }
 .riga-ingrediente.in-errore { background: #fdecea; }
 
+/* --- Finestre (dialog) ---------------------------------------------------------
+   Testata fissa con il titolo e la X: la finestra scorre, la testata no, cosi'
+   per chiudere non serve arrivare in fondo. Il padding sta su testata e
+   corpo e non sulla finestra: con il padding sulla finestra la testata
+   "sticky" si fermerebbe sotto il bordo e il testo le scorrerebbe sopra. */
+.finestra { border: none; border-radius: 12px; padding: 0; max-width: calc(100vw - 40px); max-height: 90vh; overflow-y: auto; box-sizing: border-box; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+.finestra::backdrop { background: rgba(0,0,0,0.4); }
+.finestra > .testata-finestra { position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 16px 12px 20px; background: var(--white); border-bottom: 1px solid #eee; }
+.testata-finestra h3 { margin: 0; }
+.finestra > .corpo-finestra { padding: 14px 20px 20px; }
+button.chiudi-x { background: transparent; color: var(--primary); padding: 4px 10px; font-size: 1.2em; line-height: 1; flex-shrink: 0; }
+button.chiudi-x:hover { background: #ecf0f1; opacity: 1; }
+
+/* --- Campo data gg/mm/aaaa ------------------------------------------------------
+   Il campo visibile e' testo; il valore vero (AAAA-MM-GG) sta in un
+   <input type="date"> invisibile, che serve anche ad aprire il calendario. */
+.campo-data { position: relative; display: flex; gap: 4px; align-items: center; }
+.campo-data input[type=text] { width: 9.5em; }
+.campo-data input[type=text].in-errore { border-color: var(--errore); background: #fdecea; }
+.campo-data input[type=date] { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
 /* --- Lista della spesa --- */
-#dialogo-lista { border: none; border-radius: 12px; padding: 20px; width: 460px; max-width: calc(100vw - 40px); max-height: 85vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
-#dialogo-lista::backdrop { background: rgba(0,0,0,0.4); }
-#dialogo-lista h3 { margin-top: 0; }
+#dialogo-lista { width: 460px; }
 #dialogo-lista h4 { margin: 16px 0 6px; border-bottom: 1px solid #eee; padding-bottom: 4px; }
-#dialogo-lista .sottotitolo { font-size: 0.85em; color: #7f8c8d; margin-top: -6px; }
+#dialogo-lista .sottotitolo { font-size: 0.85em; color: #7f8c8d; margin-top: 0; }
 #dialogo-lista ul { list-style: none; padding: 0; margin: 0; }
 #dialogo-lista li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px dotted #eee; }
 #dialogo-lista .bottoni { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
