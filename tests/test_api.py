@@ -9,6 +9,7 @@ import random
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from data_piatti import PIATTI_DATA
 from src.database import PastoSalvatoDB, PiattoDB, SettimanaDB
 
 # --- Vincoli dei due laboratori: se cadono questi, cade il deploy -----------
@@ -28,7 +29,7 @@ def test_elenco_piatti_e_la_smoke_test_dei_lab(client: TestClient, db_popolato: 
     risposta = client.get("/menu/elenco-piatti")
 
     assert risposta.status_code == 200
-    assert len(risposta.json()) == 166
+    assert len(risposta.json()) == len(PIATTI_DATA)
 
 
 def test_elenco_piatti_regge_una_stagione_nulla(client: TestClient, db_popolato: Session) -> None:

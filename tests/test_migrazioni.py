@@ -22,11 +22,20 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from data_piatti import PIATTI_DATA
 from popola_db import MACRO_DESIDERATE, sincronizza
-from src.database import Base, MacroDB, PastoSalvatoDB, PiattoDB, SettimanaDB
+from src.database import (
+    Base,
+    IngredienteDB,
+    MacroDB,
+    PastoSalvatoDB,
+    PiattoDB,
+    SettimanaDB,
+)
+from src.ingredienti import RigaIngrediente
 from src.migrazioni import configurazione
+from src.ricette import ricette_dei_piatti
 
 RADICE = Path(__file__).resolve().parent.parent
-TESTA = "0005"
+TESTA = "0006"
 
 
 @pytest.fixture
@@ -206,7 +215,7 @@ def test_la_0005_aggiunge_ingredienti_e_lista_senza_toccare_i_menu_salvati(
     """Database alla 0004 (il cluster con la 1.1.0) con un menu salvato.
 
     Dopo la 0005 le persone sono NULL (= PERSONE_DEFAULT) e le tabelle nuove
-    esistono, vuote.
+    esistono (la 0006 poi riempie catalogo e ricette).
     """
     _migra(engine_file, "0004")
     with engine_file.begin() as connessione:
@@ -225,3 +234,100 @@ def test_la_0005_aggiunge_ingredienti_e_lista_senza_toccare_i_menu_salvati(
         pasto = sessione.scalars(select(PastoSalvatoDB)).one()
         settimana = sessione.scalars(select(SettimanaDB)).one()
     assert (pasto.nome_manuale, pasto.persone, settimana.persone) == ("Pizza", None, None)
+
+
+# ------------------------------------------------- 0006: ricette del dataset
+
+def _ricette(engine: Engine) -> dict[int, list[RigaIngrediente]]:
+    """Le ricette lette dal codice dell'app: valida anche ogni riga con Pydantic."""
+    with Session(engine) as sessione:
+        return ricette_dei_piatti(sessione)
+
+
+def _id_piatto(engine: Engine, nome: str, proteina: str | None) -> int:
+    with Session(engine) as sessione:
+        return sessione.scalars(select(PiattoDB.id).where(
+            PiattoDB.nome == nome, PiattoDB.proteina == proteina)).one()
+
+
+def test_la_0006_compila_le_ricette_di_tutti_i_piatti_del_dataset(engine_file: Engine) -> None:
+    _migra(engine_file)
+
+    ricette = _ricette(engine_file)
+    assert set(ricette) == {p["id"] for p in PIATTI_DATA}
+    with Session(engine_file) as sessione:
+        nomi = [i.nome for i in sessione.scalars(select(IngredienteDB))]
+    assert len(nomi) == len({n.strip().casefold() for n in nomi}), "ingredienti doppi"
+    # Polpettone: una ricetta sola per le quattro proteine.
+    polpettoni = [ricette[p["id"]] for p in PIATTI_DATA if p["nome"] == "Polpettone"]
+    assert len(polpettoni) == 4 and all(r == polpettoni[0] for r in polpettoni)
+
+
+def test_la_0006_corregge_il_dataset(engine_file: Engine) -> None:
+    _migra(engine_file)
+
+    with Session(engine_file) as sessione:
+        chiavi = {(p.nome, p.proteina) for p in sessione.scalars(select(PiattoDB))}
+    assert ("Vellutata di zucca con formaggio", "latticini") in chiavi
+    assert ("Vellutata con formaggio", "latticini") not in chiavi
+    assert ("Torta salata ricotta e spinaci", "latticini") in chiavi
+    assert ("Torta salata ricotta e spinaci", "legumi") not in chiavi
+
+
+def test_la_0006_rinomina_la_vellutata_senza_staccarla_dai_menu_salvati(
+    engine_file: Engine,
+) -> None:
+    """Il caso del cluster: la vellutata vecchia e' usata in un menu salvato."""
+    _migra(engine_file, "0005")
+    vecchia = _id_piatto(engine_file, "Vellutata con formaggio", "latticini")
+    with engine_file.begin() as connessione:
+        connessione.exec_driver_sql(
+            "INSERT INTO settimane (id, data_inizio) VALUES (1, '2026-12-07')")
+        connessione.exec_driver_sql(
+            "INSERT INTO pasti_salvati (settimana_id, giorno, momento, piatto_id) "
+            f"VALUES (1, 'lunedi', 'cena', {vecchia})")
+
+    _migra(engine_file)
+
+    assert _id_piatto(engine_file, "Vellutata di zucca con formaggio", "latticini") == vecchia
+    with Session(engine_file) as sessione:
+        assert sessione.scalars(select(PastoSalvatoDB.piatto_id)).one() == vecchia
+
+
+def test_la_0006_non_sovrascrive_una_ricetta_gia_scritta(engine_file: Engine) -> None:
+    """Una ricetta corretta dall'utente prima della migrazione resta la sua."""
+    _migra(engine_file, "0005")
+    piatto = _id_piatto(engine_file, "Pasta pomodoro e mozzarella", "latticini")
+    with engine_file.begin() as connessione:
+        connessione.exec_driver_sql(
+            "INSERT INTO ingredienti (id, nome, unita, dispensa) VALUES (1, 'pasta', 'g', 0)")
+        connessione.exec_driver_sql(
+            "INSERT INTO piatto_ingredienti (piatto_id, ingrediente_id, quantita) "
+            f"VALUES ({piatto}, 1, 120)")
+
+    _migra(engine_file)
+
+    assert [(r.nome, r.quantita) for r in _ricette(engine_file)[piatto]] == [("pasta", 120)]
+    with Session(engine_file) as sessione:
+        paste = sessione.scalars(select(IngredienteDB).where(
+            func.lower(IngredienteDB.nome) == "pasta")).all()
+    assert len(paste) == 1, "'pasta' dell'utente e 'Pasta' della migrazione sono lo stesso"
+
+
+def test_la_0006_salta_le_ricette_con_un_ingrediente_di_unita_diversa(
+    engine_file: Engine,
+) -> None:
+    """Riusare 'Latte' in pezzi darebbe quantita' assurde nella lista della spesa."""
+    _migra(engine_file, "0005")
+    with engine_file.begin() as connessione:
+        connessione.exec_driver_sql(
+            "INSERT INTO ingredienti (nome, unita, dispensa) VALUES ('Latte', 'pz', 0)")
+
+    _migra(engine_file)
+
+    ricette = _ricette(engine_file)
+    assert _id_piatto(engine_file, "Purè di patate", None) not in ricette
+    assert _id_piatto(engine_file, "Patate al forno", None) in ricette
+    with Session(engine_file) as sessione:
+        latte = sessione.scalars(select(IngredienteDB).where(IngredienteDB.nome == "Latte")).one()
+    assert latte.unita == "pz"

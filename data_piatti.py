@@ -32,7 +32,7 @@ PIATTI_DATA = [
     {"id": 30, "nome": "Cannelloni ricotta e spinaci", "proteina": "latticini", "stagione": "generico", "tempo": 70, "adatto_al_lavoro": True, "tipologia": "primo"},
     {"id": 31, "nome": "Zuppa di legumi", "proteina": "legumi", "stagione": "inverno", "tempo": 45, "adatto_al_lavoro": False, "tipologia": "primo"},
     {"id": 32, "nome": "Minestrone con formaggio", "proteina": "latticini", "stagione": "inverno", "tempo": 45, "adatto_al_lavoro": False, "tipologia": "primo"},
-    {"id": 33, "nome": "Vellutata con formaggio", "proteina": "latticini", "stagione": "inverno", "tempo": 45, "adatto_al_lavoro": False, "tipologia": "primo"},
+    {"id": 33, "nome": "Vellutata di zucca con formaggio", "proteina": "latticini", "stagione": "inverno", "tempo": 45, "adatto_al_lavoro": False, "tipologia": "primo"},
     {"id": 34, "nome": "Minestrina con il formaggio", "proteina": "latticini", "stagione": "inverno", "tempo": 15, "adatto_al_lavoro": False, "tipologia": "primo"},
     {"id": 35, "nome": "Minestra del prete", "proteina": "uova", "stagione": "inverno", "tempo": 15, "adatto_al_lavoro": False, "tipologia": "primo"},
     {"id": 36, "nome": "Tortellini in brodo", "proteina": "carne rossa", "stagione": "inverno", "tempo": 15, "adatto_al_lavoro": False, "tipologia": "primo"},
@@ -62,7 +62,7 @@ PIATTI_DATA = [
     {"id": 60, "nome": "Sushi", "proteina": "pesce", "stagione": "generico", "tempo": 1, "adatto_al_lavoro": False, "tipologia": "unico"},
     {"id": 61, "nome": "Insalata ceci tonno e olive", "proteina": "pesce", "stagione": "estate", "tempo": 15, "adatto_al_lavoro": True, "tipologia": "unico"},
     {"id": 62, "nome": "Insalata ceci tonno e olive", "proteina": "legumi", "stagione": "estate", "tempo": 15, "adatto_al_lavoro": True, "tipologia": "unico"},
-    {"id": 63, "nome": "Torta salata ricotta e spinaci", "proteina": "legumi", "stagione": "generico", "tempo": 120, "adatto_al_lavoro": True, "tipologia": "unico"},
+    {"id": 63, "nome": "Torta salata ricotta e spinaci", "proteina": "latticini", "stagione": "generico", "tempo": 120, "adatto_al_lavoro": True, "tipologia": "unico"},
     {"id": 64, "nome": "Burrito di pollo bbq", "proteina": "carne bianca", "stagione": "generico", "tempo": 180, "adatto_al_lavoro": False, "tipologia": "unico"},
     {"id": 65, "nome": "Avocado toast", "proteina": "uova", "stagione": "generico", "tempo": 15, "adatto_al_lavoro": False, "tipologia": "unico"},
     {"id": 66, "nome": "Uova sode", "proteina": "uova", "stagione": "generico", "tempo": 10, "adatto_al_lavoro": True, "tipologia": "secondo"},
@@ -165,5 +165,12 @@ PIATTI_DATA = [
     {"id": 163, "nome": "Funghi", "proteina": None, "stagione": "generico", "tempo": 60, "adatto_al_lavoro": True, "tipologia": "contorno"},
     {"id": 164, "nome": "Cavolfiore in padella", "proteina": None, "stagione": "generico", "tempo": 45, "adatto_al_lavoro": True, "tipologia": "contorno"},
     {"id": 165, "nome": "Cavolfiore al forno", "proteina": None, "stagione": "generico", "tempo": 60, "adatto_al_lavoro": True, "tipologia": "contorno"},
-    {"id": 166, "nome": "Insalata", "proteina": None, "stagione": "generico", "tempo": 1, "adatto_al_lavoro": True, "tipologia": "contorno"}
+    {"id": 166, "nome": "Insalata", "proteina": None, "stagione": "generico", "tempo": 1, "adatto_al_lavoro": True, "tipologia": "contorno"},
+    {"id": 167, "nome": "Vellutata di porri con formaggio", "proteina": "latticini", "stagione": "inverno", "tempo": 45, "adatto_al_lavoro": False, "tipologia": "primo"},
+    {"id": 168, "nome": "Vellutata di patate con formaggio", "proteina": "latticini", "stagione": "inverno", "tempo": 45, "adatto_al_lavoro": False, "tipologia": "primo"},
+    {"id": 169, "nome": "Vellutata di zucchine con formaggio", "proteina": "latticini", "stagione": "generico", "tempo": 45, "adatto_al_lavoro": False, "tipologia": "primo"},
+    {"id": 170, "nome": "Vellutata di zucca", "proteina": None, "stagione": "generico", "tempo": 40, "adatto_al_lavoro": True, "tipologia": "contorno"},
+    {"id": 171, "nome": "Vellutata di porri", "proteina": None, "stagione": "generico", "tempo": 40, "adatto_al_lavoro": True, "tipologia": "contorno"},
+    {"id": 172, "nome": "Vellutata di patate", "proteina": None, "stagione": "generico", "tempo": 40, "adatto_al_lavoro": True, "tipologia": "contorno"},
+    {"id": 173, "nome": "Vellutata di zucchine", "proteina": None, "stagione": "generico", "tempo": 40, "adatto_al_lavoro": True, "tipologia": "contorno"}
 ]

@@ -36,14 +36,14 @@ def _dataset() -> list[dict[str, Any]]:
 def test_il_dataset_ha_chiavi_uniche() -> None:
     """Condizione che rende affidabile l'indice usato da sincronizza().
 
-    I nomi da soli non bastano (153 distinti su 166 record), ma le coppie
+    I nomi da soli non bastano (160 distinti su 173 record), ma le coppie
     (nome, proteina) sono tutte diverse.
     """
     verifica_chiavi_uniche(PIATTI_DATA)
 
     nomi = {p["nome"] for p in PIATTI_DATA}
-    assert len(nomi) == 153
-    assert len(PIATTI_DATA) == 166
+    assert len(nomi) == 160
+    assert len(PIATTI_DATA) == 173
 
 
 def test_un_dataset_con_chiavi_duplicate_viene_rifiutato() -> None:
@@ -58,7 +58,7 @@ def test_un_dataset_con_chiavi_duplicate_viene_rifiutato() -> None:
 def test_primo_popolamento_inserisce_tutto(db: Session) -> None:
     sincronizza(db, PIATTI_DATA, MACRO_DESIDERATE)
 
-    assert db.query(PiattoDB).count() == len(PIATTI_DATA) == 166
+    assert db.query(PiattoDB).count() == len(PIATTI_DATA) == 173
     assert db.query(MacroDB).count() == 6
 
 

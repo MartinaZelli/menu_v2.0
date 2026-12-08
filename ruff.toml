@@ -33,8 +33,9 @@ ignore = [
 [lint.per-file-ignores]
 # I test usano assert e possono catturare eccezioni generiche nei doppi di prova.
 "tests/*" = ["BLE001"]
-# data_piatti.py e' un file di DATI: 166 righe, una per piatto. Spezzarle
+# data_piatti.py e' un file di DATI: una riga per piatto. Spezzarle
 # renderebbe il dataset piu' difficile da leggere e da modificare, non meno.
 "data_piatti.py" = ["E501"]
-# Stessa ragione: copia congelata del dataset dentro la migrazione dei dati.
+# Stessa ragione: copie congelate del dataset dentro le migrazioni dei dati.
 "src/migrations/versions/0002_dati_iniziali.py" = ["E501"]
+"src/migrations/versions/0006_ricette_del_dataset.py" = ["E501"]

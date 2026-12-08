@@ -65,7 +65,7 @@ def db(engine: Engine) -> Iterator[Session]:
 
 @pytest.fixture
 def db_popolato(db: Session) -> Session:
-    """Database con il dataset completo: 166 piatti e le frequenze per proteina."""
+    """Database con il dataset completo (data_piatti.py) e le frequenze per proteina."""
     sincronizza(db, PIATTI_DATA, MACRO_DESIDERATE)
     return db
 
