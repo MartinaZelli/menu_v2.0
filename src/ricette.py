@@ -4,11 +4,12 @@ Le funzioni ricevono la sessione e NON fanno commit: scrivono dentro la
 transazione di chi le chiama (il salvataggio di un piatto o di un menu), cosi'
 piatto e ricetta entrano insieme o non entra nessuno dei due.
 """
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from src.database import IngredienteDB, IngredientePastoDB, IngredientePiattoDB
 from src.enums import Unita
-from src.ingredienti import Ingrediente, RigaIngrediente, chiave_ingrediente
+from src.ingredienti import Ingrediente, IngredienteDati, RigaIngrediente, chiave_ingrediente
 
 # Una riga di ricetta nel database: piatto_ingredienti o pasto_ingredienti.
 RigaDB = IngredientePiattoDB | IngredientePastoDB
@@ -18,17 +19,32 @@ class RicettaNonValida(Exception):
     """Una o piu' righe non sono compatibili con il catalogo.
 
     `righe` sono gli indici nella ricetta inviata, per evidenziarle nel form.
+    `piatto` e' l'indice del piatto quando se ne inseriscono piu' d'uno
+    insieme: senza, chi riceve l'errore non saprebbe di quale ricetta si parla.
     """
 
     def __init__(self, messaggio: str, righe: list[int]) -> None:
         super().__init__(messaggio)
         self.messaggio = messaggio
         self.righe = righe
+        self.piatto: int | None = None
+
+
+def _conteggi(db: Session, modello: type[RigaDB]) -> dict[int, int]:
+    """Quante righe di ricetta usano ogni ingrediente, in una query (GROUP BY)."""
+    righe = (db.query(modello.ingrediente_id, func.count(modello.id))
+             .group_by(modello.ingrediente_id).all())
+    return dict(righe)
 
 
 def elenca_ingredienti(db: Session) -> list[Ingrediente]:
-    righe = db.query(IngredienteDB).order_by(IngredienteDB.nome).all()
-    return [Ingrediente.model_validate(r) for r in righe]
+    piatti = _conteggi(db, IngredientePiattoDB)
+    pasti = _conteggi(db, IngredientePastoDB)
+    return [
+        Ingrediente(id=v.id, nome=v.nome, unita=Unita(v.unita), dispensa=v.dispensa,
+                    piatti=piatti.get(v.id, 0), pasti=pasti.get(v.id, 0))
+        for v in db.query(IngredienteDB).order_by(IngredienteDB.nome).all()
+    ]
 
 
 def _problema(riga: RigaIngrediente, voce: IngredienteDB) -> str | None:
@@ -146,3 +162,104 @@ def copia_ricetta_nei_pasti(db: Session, piatto_id: int, pasti_ids: list[int]) -
                            quantita=r.quantita)
         for pasto_id in pasti_ids for r in ricetta
     ])
+
+
+# --- Manutenzione del catalogo (pagina Ingredienti) -----------------------------
+# Correggere il catalogo cambia le RICETTE (di piatti e pasti salvati) ma non
+# le liste della spesa gia' salvate: quelle sono fotografie.
+
+class IngredienteDuplicato(Exception):
+    """Il nome scelto appartiene gia' a un altro ingrediente: va unito, non rinominato."""
+
+
+class IngredienteInUso(Exception):
+    """Un ingrediente usato in qualche ricetta non si elimina: lo si unisce a un altro."""
+
+
+class UnitaDiverse(Exception):
+    """Unire grammi e pezzi darebbe quantita' senza senso."""
+
+
+def modifica_ingrediente(db: Session, ingrediente_id: int, dati: IngredienteDati) -> bool:
+    """Rinomina o corregge unita' e dispensa. False se l'ingrediente non esiste.
+
+    Cambiare l'unita' lascia gli stessi numeri nelle ricette (100 g -> 100 ml):
+    serve a correggere un'unita' sbagliata, ed e' il frontend ad avvisare.
+    """
+    voce = db.get(IngredienteDB, ingrediente_id)
+    if voce is None:
+        return False
+    chiave = chiave_ingrediente(dati.nome)
+    altri = db.query(IngredienteDB.nome).filter(IngredienteDB.id != ingrediente_id).all()
+    if any(chiave_ingrediente(nome) == chiave for (nome,) in altri):
+        raise IngredienteDuplicato(
+            f"Esiste gia' un ingrediente \"{dati.nome}\": per riunirli usa \"Unisci\".")
+    voce.nome = dati.nome
+    voce.unita = dati.unita.value
+    voce.dispensa = dati.dispensa
+    db.commit()
+    return True
+
+
+def elimina_ingrediente(db: Session, ingrediente_id: int) -> bool:
+    """Elimina un ingrediente NON usato. False se non esiste; IngredienteInUso se usato."""
+    voce = db.get(IngredienteDB, ingrediente_id)
+    if voce is None:
+        return False
+    piatti = _conteggi(db, IngredientePiattoDB).get(ingrediente_id, 0)
+    pasti = _conteggi(db, IngredientePastoDB).get(ingrediente_id, 0)
+    if piatti or pasti:
+        raise IngredienteInUso(
+            f"\"{voce.nome}\" e' usato in {piatti} piatti e {pasti} pasti salvati: "
+            "uniscilo prima a un altro ingrediente.")
+    db.delete(voce)
+    db.commit()
+    return True
+
+
+def _sposta(db: Session, modello: type[RigaDB], colonna: str,
+            da: int, verso: int) -> int:
+    """Fa puntare a `verso` le righe di ricetta di `da`. Restituisce quante.
+
+    Se una ricetta ha gia' entrambi gli ingredienti, le quantita' si sommano
+    in un'unica riga (il vincolo UNIQUE ne ammette una sola per ricetta).
+    """
+    spostate = 0
+    for riga in db.query(modello).filter(modello.ingrediente_id == da).all():
+        genitore = getattr(riga, colonna)
+        gemella = db.query(modello).filter(getattr(modello, colonna) == genitore,
+                                           modello.ingrediente_id == verso).first()
+        if gemella is None:
+            riga.ingrediente_id = verso
+        else:
+            if gemella.quantita is not None and riga.quantita is not None:
+                gemella.quantita += riga.quantita
+            elif gemella.quantita is None:
+                gemella.quantita = riga.quantita
+            db.delete(riga)
+        spostate += 1
+    return spostate
+
+
+def unisci_ingredienti(db: Session, da_id: int, verso_id: int) -> int | None:
+    """Riunisce `da` in `verso` ed elimina `da`. None se uno dei due non esiste.
+
+    E' il rimedio ai doppioni da errore di battitura ("pomodoro" e
+    "pomodori"): tutte le ricette passano all'ingrediente che resta.
+    """
+    da = db.get(IngredienteDB, da_id)
+    verso = db.get(IngredienteDB, verso_id)
+    if da is None or verso is None:
+        return None
+    if da.unita != verso.unita:
+        raise UnitaDiverse(
+            f"\"{da.nome}\" e' in {da.unita} e \"{verso.nome}\" in {verso.unita}: "
+            "correggi prima l'unita' di uno dei due.")
+    spostate = (_sposta(db, IngredientePiattoDB, "piatto_id", da_id, verso_id)
+                + _sposta(db, IngredientePastoDB, "pasto_id", da_id, verso_id))
+    # Il flush manda gli UPDATE delle ricette prima della DELETE: altrimenti la
+    # foreign key verso l'ingrediente da eliminare scatterebbe.
+    db.flush()
+    db.delete(da)
+    db.commit()
+    return spostate

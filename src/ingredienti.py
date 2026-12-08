@@ -70,15 +70,35 @@ def _senza_ripetizioni(righe: list[RigaIngrediente]) -> list[RigaIngrediente]:
 Ricetta = Annotated[list[RigaIngrediente], AfterValidator(_senza_ripetizioni)]
 
 
-class Ingrediente(BaseModel):
-    """Una voce del catalogo, da cui l'utente sceglie scrivendo una ricetta."""
+class IngredienteDati(BaseModel):
+    """I campi modificabili di una voce del catalogo (pagina Ingredienti)."""
 
-    id: int
     nome: str
     unita: Unita
     dispensa: bool
 
     model_config = {"from_attributes": True}
+
+    @field_validator("nome")
+    @classmethod
+    def nome_non_vuoto(cls, valore: str) -> str:
+        pulito = valore.strip()
+        if not pulito:
+            raise ValueError("il nome dell'ingrediente non puo' essere vuoto")
+        return pulito
+
+
+class Ingrediente(IngredienteDati):
+    """Una voce del catalogo, con quante ricette la usano.
+
+    I conteggi servono alla pagina Ingredienti: dicono cosa succede toccando
+    una voce, e un ingrediente usato non si puo' eliminare.
+    """
+
+    id: int
+    # Righe di ricetta di piatti d'archivio e di pasti salvati fuori archivio.
+    piatti: int = 0
+    pasti: int = 0
 
 
 class VoceLista(BaseModel):

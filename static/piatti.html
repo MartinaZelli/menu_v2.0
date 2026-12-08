@@ -21,6 +21,12 @@
         #righe-nuove td.centro { text-align: center; }
         #righe-nuove tr.in-errore td { background: #fdecea; }
         #righe-nuove .errore-riga { color: var(--errore); font-size: 0.8em; }
+        /* Riga della ricetta, sotto il suo piatto. Classe e non attributo
+           "hidden": nella vista a schede (smartphone) le righe hanno
+           display:block, che vincerebbe sull'attributo. */
+        #righe-nuove tr.riga-ricetta.chiusa { display: none; }
+        #righe-nuove tr.riga-ricetta td { background: #f8fbf8; padding: 8px 12px; }
+        #righe-nuove button.aperta { background: var(--accent); }
         .azioni-form { display: flex; gap: 10px; margin-top: 10px; align-items: center; }
 
         /* --- Elenco --- */
@@ -67,7 +73,7 @@
             <h2>➕ Aggiungi piatti</h2>
             <table class="a-schede">
                 <thead>
-                    <tr><th>Nome</th><th>Proteina</th><th>Stagione</th><th>Tipologia</th><th>Minuti</th><th>Per lavoro</th><th></th></tr>
+                    <tr><th>Nome</th><th>Proteina</th><th>Stagione</th><th>Tipologia</th><th>Minuti</th><th>Per lavoro</th><th>Ingredienti</th><th></th></tr>
                 </thead>
                 <tbody id="righe-nuove"></tbody>
             </table>
@@ -75,7 +81,7 @@
                 <button class="btn-neutro" onclick="aggiungiRiga()">+ riga</button>
                 <button class="btn-ok" id="btn-salva" onclick="salvaTutti()">💾 Salva tutti</button>
                 <span class="conteggio">Si salvano tutte le righe insieme: se una è sbagliata non entra nessuna.
-                    Gli ingredienti si aggiungono poi con ✏️ Modifica.</span>
+                    Gli ingredienti sono facoltativi: si possono aggiungere anche dopo, con ✏️ Modifica.</span>
             </div>
         </div>
 
@@ -149,12 +155,22 @@
 
         // Una nuova riga eredita proteina, stagione e tipologia dalla riga
         // precedente: chi inserisce piu' piatti di solito ne inserisce di simili.
+        // Ogni piatto occupa due <tr>: la riga dei campi (classe riga-piatto)
+        // e, subito sotto, la sua ricetta (riga-ricetta), chiusa finche' non
+        // si preme "🧾". La riga dei campi tiene un riferimento alla sua ricetta.
+        function righeDelForm() {
+            return [...document.querySelectorAll("#righe-nuove tr.riga-piatto")];
+        }
+
+        // Una nuova riga eredita proteina, stagione e tipologia dalla riga
+        // precedente: chi inserisce piu' piatti di solito ne inserisce di simili.
         function aggiungiRiga() {
             const tbody = document.getElementById("righe-nuove");
-            const ultima = tbody.lastElementChild;
+            const ultima = righeDelForm().at(-1);
             const da = campo => ultima ? ultima.querySelector(`[data-campo=${campo}]`).value : null;
 
             const riga = document.createElement("tr");
+            riga.className = "riga-piatto";
             riga.innerHTML = `
                 <td data-etichetta="Nome"><input type="text" data-campo="nome" placeholder="Nome piatto">
                     <div class="errore-riga"></div></td>
@@ -163,19 +179,41 @@
                 <td data-etichetta="Tipologia"><select data-campo="tipologia">${opzioni(TIPOLOGIE, da("tipologia") ?? "unico")}</select></td>
                 <td data-etichetta="Minuti"><input type="number" data-campo="tempo" min="0" step="5" placeholder="min"></td>
                 <td class="centro" data-etichetta="Per lavoro"><input type="checkbox" data-campo="adatto_al_lavoro"></td>
+                <td class="centro" data-etichetta="Ingredienti"><button class="btn-neutro btn-piccolo" data-azione="ricetta" title="Ingredienti del piatto">🧾 0</button></td>
                 <td class="centro"><button class="btn-errore btn-piccolo" title="Togli riga" onclick="togliRiga(this)">✕</button></td>`;
-            tbody.appendChild(riga);
+
+            const ricetta = document.createElement("tr");
+            ricetta.className = "riga-ricetta chiusa";
+            ricetta.innerHTML = `<td colspan="8"><div class="editor-ricetta"></div></td>`;
+            riga.ricetta = ricetta;
+
+            const bottone = riga.querySelector("[data-azione=ricetta]");
+            bottone.onclick = () => apriChiudiRicetta(riga);
+            // Il numero sul pulsante segue le righe compilate, anche a ricetta chiusa.
+            const editor = ricetta.querySelector(".editor-ricetta");
+            const aggiornaConteggio = () => {
+                bottone.textContent = `🧾 ${leggiEditorIngredienti(editor).righe.length}`;
+            };
+            editor.addEventListener("input", aggiornaConteggio);
+            editor.addEventListener("click", aggiornaConteggio);
+
+            tbody.append(riga, ricetta);
             riga.querySelector("[data-campo=nome]").focus();
         }
 
-        function togliRiga(bottone) {
-            const tbody = document.getElementById("righe-nuove");
-            bottone.closest("tr").remove();
-            if (!tbody.children.length) aggiungiRiga();  // ne resta sempre almeno una
+        function apriChiudiRicetta(riga) {
+            const editor = riga.ricetta.querySelector(".editor-ricetta");
+            // L'editor si crea alla prima apertura: le righe senza ricetta non lo hanno.
+            if (!editor.children.length) disegnaEditorIngredienti(editor);
+            const chiusa = riga.ricetta.classList.toggle("chiusa");
+            riga.querySelector("[data-azione=ricetta]").classList.toggle("aperta", !chiusa);
         }
 
-        function righeDelForm() {
-            return [...document.getElementById("righe-nuove").children];
+        function togliRiga(bottone) {
+            const riga = bottone.closest("tr");
+            riga.ricetta.remove();
+            riga.remove();
+            if (!righeDelForm().length) aggiungiRiga();  // ne resta sempre almeno una
         }
 
         function segnaErrore(riga, testo) {
@@ -187,6 +225,7 @@
             for (const riga of righeDelForm()) {
                 riga.classList.remove("in-errore");
                 riga.querySelector(".errore-riga").textContent = "";
+                for (const r of riga.ricetta.querySelectorAll(".riga-ingrediente")) r.classList.remove("in-errore");
             }
         }
 
@@ -197,9 +236,13 @@
                 && !riga.querySelector("[data-campo=tempo]").value;
         }
 
+        function ricettaDellaRiga(riga) {
+            return leggiEditorIngredienti(riga.ricetta.querySelector(".editor-ricetta"));
+        }
+
         function piattoDaRiga(riga) {
             const valore = campo => riga.querySelector(`[data-campo=${campo}]`).value;
-            return {
+            const piatto = {
                 nome: valore("nome").trim(),
                 proteina: valore("proteina") || null,
                 stagione: valore("stagione"),
@@ -207,6 +250,10 @@
                 tempo: valore("tempo") === "" ? null : Number(valore("tempo")),
                 adatto_al_lavoro: riga.querySelector("[data-campo=adatto_al_lavoro]").checked,
             };
+            // Senza righe compilate il campo non si manda: piatto senza ricetta.
+            const { righe } = ricettaDellaRiga(riga);
+            if (righe.length) piatto.ingredienti = righe;
+            return piatto;
         }
 
         // Controlli lato client: danno un riscontro immediato, ma il server
@@ -228,7 +275,7 @@
             const piatti = righe.map(piattoDaRiga);
             let errori = 0;
             piatti.forEach((p, i) => {
-                const problema = controllaRiga(p);
+                const problema = controllaRiga(p) || problemaIngredienti(p.ingredienti || []);
                 if (problema) { segnaErrore(righe[i], problema); errori++; }
             });
             if (errori) {
@@ -249,7 +296,7 @@
                     mostraMessaggio(`Inseriti ${esito.inseriti} piatti.`);
                     document.getElementById("righe-nuove").innerHTML = "";
                     aggiungiRiga();
-                    await caricaPiatti();
+                    await Promise.all([caricaPiatti(), caricaCatalogo()]);
                     return;
                 }
                 await mostraErroriServer(res, righe);
@@ -266,6 +313,16 @@
         // per questo si usa "righe" e non tutte le righe del form.
         async function mostraErroriServer(res, righe) {
             const corpo = await res.json().catch(() => ({}));
+            // Ricetta in conflitto con il catalogo: "piatto" dice quale riga,
+            // "ingredienti" quali righe della sua ricetta.
+            if (res.status === 409 && corpo.detail && Number.isInteger(corpo.detail.piatto)) {
+                const riga = righe[corpo.detail.piatto];
+                segnaErrore(riga, corpo.detail.messaggio);
+                if (riga.ricetta.classList.contains("chiusa")) apriChiudiRicetta(riga);
+                segnaRigheIngredienti(ricettaDellaRiga(riga).elementi, corpo.detail.ingredienti);
+                mostraMessaggio(corpo.detail.messaggio, "errore");
+                return;
+            }
             if (res.status === 409 && corpo.detail && Array.isArray(corpo.detail.righe)) {
                 corpo.detail.righe.forEach(i => segnaErrore(righe[i], "già in archivio o ripetuto in un'altra riga"));
                 mostraMessaggio(corpo.detail.messaggio, "errore");

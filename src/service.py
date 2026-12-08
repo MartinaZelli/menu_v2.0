@@ -568,9 +568,14 @@ def aggiungi_piatti(db: Session, piatti: list[PiattoCreate]) -> list[int]:
     nuovi = [PiattoDB(**_valori_db(piatto)) for piatto in piatti]
     db.add_all(nuovi)
     db.flush()  # assegna gli id, che servono alle ricette
-    for riga, nuovo in zip(piatti, nuovi, strict=True):
-        if riga.ingredienti is not None:
+    for indice, (riga, nuovo) in enumerate(zip(piatti, nuovi, strict=True)):
+        if riga.ingredienti is None:
+            continue
+        try:
             salva_ricetta_piatto(db, nuovo.id, riga.ingredienti)
+        except RicettaNonValida as e:
+            e.piatto = indice  # quale piatto del batch: il frontend evidenzia quella riga
+            raise
     db.commit()
     return [nuovo.id for nuovo in nuovi]
 

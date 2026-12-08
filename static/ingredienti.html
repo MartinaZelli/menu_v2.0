@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ingredienti</title>
+    <link rel="stylesheet" href="comune.css">
+    <style>
+        .container { max-width: 1000px; margin: auto; }
+        h2 { margin-top: 0; }
+        .spiegazione { font-size: 0.9em; color: #7f8c8d; margin-top: -6px; }
+
+        table { width: 100%; border-collapse: collapse; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; vertical-align: top; }
+        th { background: var(--primary); color: white; font-size: 0.9em; }
+        tbody tr:hover { background: #fafafa; }
+        td.numero { text-align: center; }
+        td.inutilizzato { color: #aaa; }
+        details summary { cursor: pointer; }
+        details ul { margin: 6px 0 0; padding-left: 18px; font-size: 0.85em; }
+        .azioni-riga { display: flex; gap: 6px; flex-wrap: wrap; }
+
+        .filtri { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; align-items: center; }
+        .filtri input[type=search] { flex: 1; min-width: 200px; }
+        .conteggio { font-size: 0.85em; color: #7f8c8d; }
+
+        dialog { border: none; border-radius: 12px; padding: 20px; width: 400px; max-width: calc(100vw - 40px); box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+        dialog::backdrop { background: rgba(0,0,0,0.4); }
+        dialog h3 { margin-top: 0; }
+        dialog .campi { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; }
+        dialog .campi input[type=text], dialog .campi select { width: 100%; box-sizing: border-box; }
+        dialog .nota { font-size: 0.85em; color: #7f8c8d; margin: 12px 0; }
+        dialog .avviso { font-size: 0.85em; color: #d35400; margin: 8px 0; }
+        dialog .errore { color: var(--errore); font-size: 0.85em; min-height: 1em; }
+        dialog .bottoni { display: flex; gap: 10px; justify-content: flex-end; margin-top: 10px; }
+
+        @media (max-width: 700px) {
+            .filtri > * { flex: 1 1 45%; }
+            .azioni-riga { width: 100%; }
+            .azioni-riga button { flex: 1; }
+        }
+    </style>
+</head>
+<body>
+    <nav class="nav" id="nav"></nav>
+
+    <div class="container">
+        <div class="pannello">
+            <h2>🥕 Ingredienti</h2>
+            <p class="spiegazione">Il catalogo da cui si scelgono gli ingredienti delle ricette.
+                Gli ingredienti nascono scrivendo le ricette (Gestione piatti, Generatore); qui si
+                controllano e si correggono. Le modifiche valgono per tutte le ricette che li usano;
+                le liste della spesa già salvate non cambiano.</p>
+            <div class="filtri">
+                <input type="search" id="cerca" placeholder="Cerca per nome…" oninput="disegnaElenco()">
+                <select id="filtro-unita" onchange="disegnaElenco()">
+                    <option value="">Unità: tutte</option>
+                </select>
+                <select id="filtro-uso" onchange="disegnaElenco()">
+                    <option value="">Tutti</option>
+                    <option value="dispensa">Solo dispensa</option>
+                    <option value="inutilizzati">Non usati</option>
+                </select>
+                <span class="conteggio" id="conteggio"></span>
+            </div>
+            <table class="a-schede">
+                <thead><tr><th>Nome</th><th>Unità</th><th>Dispensa</th><th>Piatti</th><th>Pasti salvati</th><th>Azioni</th></tr></thead>
+                <tbody id="elenco"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <dialog id="dialogo-modifica">
+        <h3>✏️ Modifica ingrediente</h3>
+        <div class="campi">
+            <label for="mod-nome">Nome</label><input type="text" id="mod-nome">
+            <label for="mod-unita">Unità</label><select id="mod-unita"></select>
+            <label for="mod-dispensa">Dispensa</label><input type="checkbox" id="mod-dispensa">
+        </div>
+        <p class="avviso" id="mod-avviso"></p>
+        <p class="nota">Dispensa: nella lista della spesa compare una volta, senza quantità (sale, olio, spezie).</p>
+        <div class="errore" id="mod-errore"></div>
+        <div class="bottoni">
+            <button class="btn-neutro" onclick="chiudi('dialogo-modifica')">Annulla</button>
+            <button class="btn-ok" onclick="salvaModifica()">💾 Salva</button>
+        </div>
+    </dialog>
+
+    <dialog id="dialogo-unisci">
+        <h3>🔀 Unisci ingrediente</h3>
+        <p id="unisci-testo"></p>
+        <div class="campi">
+            <label for="unisci-verso">Unisci a</label><select id="unisci-verso"></select>
+        </div>
+        <p class="nota">Tutte le ricette che lo usano passeranno all'ingrediente scelto; se una
+            ricetta li ha entrambi, le quantità si sommano. Poi l'ingrediente viene eliminato.
+            Si possono unire solo ingredienti con la stessa unità.</p>
+        <div class="errore" id="unisci-errore"></div>
+        <div class="bottoni">
+            <button class="btn-neutro" onclick="chiudi('dialogo-unisci')">Annulla</button>
+            <button class="btn-ok" onclick="confermaUnione()">🔀 Unisci</button>
+        </div>
+    </dialog>
+
+    <script src="comune.js"></script>
+    <script>
+        "use strict";
+
+        let ingredienti = [];
+        // Per ogni ingrediente (nome normalizzato) i piatti dell'archivio che lo usano.
+        let piattiPerIngrediente = {};
+        let selezionato = null;
+
+        async function carica() {
+            const [resIngredienti, resRicette, resPiatti] = await Promise.all([
+                fetch("/menu/ingredienti"), fetch("/menu/ricette"), fetch("/menu/elenco-piatti"),
+            ]);
+            for (const res of [resIngredienti, resRicette, resPiatti]) {
+                if (!res.ok) {
+                    mostraMessaggio(await messaggioErrore(res), "errore");
+                    return;
+                }
+            }
+            ingredienti = await resIngredienti.json();
+            const ricette = await resRicette.json();
+            const nomi = Object.fromEntries((await resPiatti.json()).map(p => [p.id, p.nome]));
+            piattiPerIngrediente = {};
+            for (const [id, righe] of Object.entries(ricette)) {
+                for (const riga of righe) {
+                    (piattiPerIngrediente[chiaveIngrediente(riga.nome)] ??= []).push(nomi[id] ?? `#${id}`);
+                }
+            }
+            disegnaElenco();
+        }
+
+        function passaFiltri(i) {
+            const testo = document.getElementById("cerca").value.trim().toLowerCase();
+            const unita = document.getElementById("filtro-unita").value;
+            const uso = document.getElementById("filtro-uso").value;
+            return (!testo || i.nome.toLowerCase().includes(testo))
+                && (!unita || i.unita === unita)
+                && (uso !== "dispensa" || i.dispensa)
+                && (uso !== "inutilizzati" || (i.piatti === 0 && i.pasti === 0));
+        }
+
+        // Il numero dei piatti si apre (<details>) e mostra quali sono: e' il
+        // modo piu' rapido per capire da dove viene un ingrediente sospetto.
+        function cellaPiatti(i) {
+            if (!i.piatti) return `<td class="numero inutilizzato" data-etichetta="Piatti">0</td>`;
+            const elenco = (piattiPerIngrediente[chiaveIngrediente(i.nome)] || [])
+                .sort((a, b) => a.localeCompare(b, "it"))
+                .map(n => `<li>${escapeHtml(n)}</li>`).join("");
+            return `<td data-etichetta="Piatti"><details><summary>${Number(i.piatti)}</summary><ul>${elenco}</ul></details></td>`;
+        }
+
+        function disegnaElenco() {
+            const visibili = ingredienti.filter(passaFiltri);
+            document.getElementById("elenco").innerHTML = visibili.map(i => {
+                const usato = i.piatti > 0 || i.pasti > 0;
+                return `
+                <tr>
+                    <td><strong>${escapeHtml(i.nome)}</strong></td>
+                    <td data-etichetta="Unità">${escapeHtml(i.unita)}</td>
+                    <td data-etichetta="Dispensa">${i.dispensa ? "✅" : "—"}</td>
+                    ${cellaPiatti(i)}
+                    <td class="numero ${i.pasti ? "" : "inutilizzato"}" data-etichetta="Pasti salvati">${Number(i.pasti)}</td>
+                    <td><div class="azioni-riga">
+                        <button class="btn-piccolo" onclick="apriModifica(${Number(i.id)})">✏️ Modifica</button>
+                        <button class="btn-piccolo btn-neutro" onclick="apriUnione(${Number(i.id)})">🔀 Unisci</button>
+                        <button class="btn-piccolo btn-errore" onclick="elimina(${Number(i.id)})" ${usato ? "disabled title=\"Usato in qualche ricetta: uniscilo prima a un altro ingrediente\"" : ""}>Elimina</button>
+                    </div></td>
+                </tr>`;
+            }).join("") || `<tr><td colspan="6">Nessun ingrediente. Nascono scrivendo le ricette in Gestione piatti.</td></tr>`;
+            document.getElementById("conteggio").textContent = `${visibili.length} di ${ingredienti.length} ingredienti`;
+        }
+
+        function chiudi(id) {
+            document.getElementById(id).close();
+            selezionato = null;
+        }
+
+        // --- Modifica --------------------------------------------------------
+
+        function apriModifica(id) {
+            selezionato = ingredienti.find(i => i.id === id);
+            if (!selezionato) return;
+            document.getElementById("mod-nome").value = selezionato.nome;
+            document.getElementById("mod-unita").innerHTML = UNITA
+                .map(u => `<option value="${u}" ${u === selezionato.unita ? "selected" : ""}>${u}</option>`).join("");
+            document.getElementById("mod-dispensa").checked = selezionato.dispensa;
+            document.getElementById("mod-errore").textContent = "";
+            aggiornaAvviso();
+            document.getElementById("mod-unita").onchange = aggiornaAvviso;
+            document.getElementById("dialogo-modifica").showModal();
+        }
+
+        // Cambiare l'unita' non converte nulla: i numeri nelle ricette restano
+        // gli stessi. Va detto prima, perche' e' giusto solo se l'unita' era sbagliata.
+        function aggiornaAvviso() {
+            const unita = document.getElementById("mod-unita").value;
+            const usi = selezionato.piatti + selezionato.pasti;
+            document.getElementById("mod-avviso").textContent = unita !== selezionato.unita && usi
+                ? `⚠️ È usato in ${usi} ricette: le quantità restano gli stessi numeri (es. 100 ${selezionato.unita} → 100 ${unita}). Va bene solo se l'unità era sbagliata.`
+                : "";
+        }
+
+        async function salvaModifica() {
+            if (!selezionato) return;
+            const errore = document.getElementById("mod-errore");
+            const dati = {
+                nome: document.getElementById("mod-nome").value.trim(),
+                unita: document.getElementById("mod-unita").value,
+                dispensa: document.getElementById("mod-dispensa").checked,
+            };
+            if (!dati.nome) {
+                errore.textContent = "Il nome non può essere vuoto.";
+                return;
+            }
+            const res = await fetch(`/menu/ingredienti/${selezionato.id}`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(dati),
+            });
+            if (!res.ok) {
+                errore.textContent = await messaggioErrore(res);
+                return;
+            }
+            chiudi("dialogo-modifica");
+            mostraMessaggio("Ingrediente aggiornato.");
+            await carica();
+        }
+
+        // --- Unione ----------------------------------------------------------
+
+        function apriUnione(id) {
+            selezionato = ingredienti.find(i => i.id === id);
+            if (!selezionato) return;
+            // Solo destinazioni con la stessa unita': il server rifiuterebbe le altre.
+            const destinazioni = ingredienti.filter(i => i.id !== id && i.unita === selezionato.unita);
+            document.getElementById("unisci-testo").innerHTML =
+                `<strong>${escapeHtml(selezionato.nome)}</strong> (${escapeHtml(selezionato.unita)}) diventerà:`;
+            document.getElementById("unisci-verso").innerHTML = destinazioni.length
+                ? destinazioni.map(i => `<option value="${Number(i.id)}">${escapeHtml(i.nome)}</option>`).join("")
+                : `<option value="">nessun altro ingrediente in ${escapeHtml(selezionato.unita)}</option>`;
+            document.getElementById("unisci-errore").textContent = "";
+            document.getElementById("dialogo-unisci").showModal();
+        }
+
+        async function confermaUnione() {
+            if (!selezionato) return;
+            const verso = document.getElementById("unisci-verso").value;
+            if (!verso) return;
+            const res = await fetch(`/menu/ingredienti/${selezionato.id}/unisci/${encodeURIComponent(verso)}`, { method: "POST" });
+            if (!res.ok) {
+                document.getElementById("unisci-errore").textContent = await messaggioErrore(res);
+                return;
+            }
+            const esito = await res.json();
+            chiudi("dialogo-unisci");
+            mostraMessaggio(`Ingredienti uniti: ${esito.righe_spostate} righe di ricetta aggiornate.`);
+            await carica();
+        }
+
+        // --- Eliminazione ------------------------------------------------------
+
+        async function elimina(id) {
+            const voce = ingredienti.find(i => i.id === id);
+            if (!voce || !confirm(`Eliminare "${voce.nome}" dal catalogo?`)) return;
+            const res = await fetch(`/menu/ingredienti/${id}`, { method: "DELETE" });
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return;
+            }
+            mostraMessaggio("Ingrediente eliminato.");
+            await carica();
+        }
+
+        document.getElementById("filtro-unita").innerHTML += UNITA.map(u => `<option value="${u}">${u}</option>`).join("");
+        carica();
+    </script>
+</body>
+</html>

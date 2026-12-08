@@ -49,7 +49,8 @@ staticamente dalla stessa applicazione. Nessun build step per il frontend.
     ├── comune.js            # codice condiviso: escape, date, schede, editor ingredienti, lista
     ├── comune.css           # stile condiviso, compresa la vista smartphone
     ├── index.html           # generatore di menù
-    ├── piatti.html          # gestione anagrafica piatti
+    ├── piatti.html          # gestione anagrafica piatti, con le ricette
+    ├── ingredienti.html     # catalogo degli ingredienti: correggere, unire, eliminare
     └── storico.html         # menù salvati
 ```
 
@@ -277,6 +278,11 @@ loro persone valgono `PERSONE_DEFAULT` (2).
 Un pasto scritto a mano può avere la sua ricetta (salvata con il menù in
 `pasto_ingredienti`) e, con una spunta, diventare un piatto dell'archivio.
 
+Gli ingredienti nascono scrivendo le ricette. La pagina `ingredienti.html` serve
+a sistemarli: rinominare, correggere unità e dispensa, **unire** due doppioni
+(es. "pomodoro" e "pomodori": le ricette passano a quello che resta e, se una li
+aveva entrambi, le quantità si sommano) ed eliminare quelli non usati.
+
 ---
 
 ## API
@@ -292,7 +298,10 @@ Tutti gli endpoint sono sotto il prefisso `/menu`.
 | `DELETE` | `/menu/settimane/{data}` | elimina un menù salvato e la sua lista (404 se non c'è) |
 | `GET` | `/menu/settimane/{data}/lista-spesa` | la lista salvata, senza ricalcoli (404 se non c'è) |
 | `POST` | `/menu/settimane/{data}/lista-spesa` | crea (o ricrea) la lista dal menù salvato (404 se il menù non c'è) |
-| `GET` | `/menu/ingredienti` | catalogo degli ingredienti |
+| `GET` | `/menu/ingredienti` | catalogo degli ingredienti, con quante ricette di piatti e pasti salvati li usano |
+| `PUT` | `/menu/ingredienti/{id}` | rinomina o corregge unità e dispensa (409 se il nome è di un altro ingrediente) |
+| `POST` | `/menu/ingredienti/{id}/unisci/{destinazione}` | sposta le ricette su `destinazione` (sommando i doppioni) ed elimina l'ingrediente; 409 se le unità sono diverse |
+| `DELETE` | `/menu/ingredienti/{id}` | elimina un ingrediente non usato (409 se usato) |
 | `GET` | `/menu/ricette` | ricette di tutti i piatti, `{id: [righe]}` |
 | `GET` | `/menu/elenco-piatti` | elenco completo dei piatti |
 | `POST` | `/menu/aggiungi-piatto` | inserisce un piatto in anagrafica |
@@ -309,7 +318,7 @@ Fuori dal prefisso, per le sonde di Kubernetes:
 
 Il frontend è montato sulla radice `/` con `StaticFiles(..., html=True)`, quindi
 `http://host:porta/` serve `index.html`, `/piatti.html` la pagina di anagrafica e
-`/storico.html` i menù salvati. `index.html?settimana=AAAA-MM-GG` apre un menù
+`/storico.html` i menù salvati, `/ingredienti.html` il catalogo degli ingredienti. `index.html?settimana=AAAA-MM-GG` apre un menù
 salvato nel generatore; con `&data=AAAA-MM-GG` lo sposta su un'altra data
 (per posizione: il primo giorno del menù diventa il giorno scelto) e salvandolo
 se ne crea una copia. Sotto i 700px di larghezza le pagine passano alla vista
@@ -783,8 +792,6 @@ finisce fra gli obsoleti.
 - [ ] Stagione dei contorni nel dataset (oggi tutti `generico`, quindi la ignorano)
 - [ ] Ricette dei 166 piatti del dataset (oggi vuote: si compilano dall'archivio)
 - [ ] Lista della spesa: spuntare le voci, aggiungere voci libere, confezioni, reparti
-- [ ] Pagina per rinominare o unire ingredienti del catalogo (oggi un errore di
-  battitura crea un ingrediente nuovo)
 - [ ] Sostituire il sentinella `id=999` con un flag esplicito
 - [ ] Preservare i piatti aggiunti dall'interfaccia fra un popolamento e l'altro
   (risolto nel cluster con le migrazioni; `popola_db.py` li cancella ancora)

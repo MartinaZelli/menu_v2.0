@@ -8,14 +8,20 @@ from sqlalchemy.orm import Session
 import src.service
 from src.database import PiattoDB, get_db
 from src.enums import valore_enum
-from src.ingredienti import Ingrediente, ListaSpesa, RigaIngrediente
+from src.ingredienti import Ingrediente, IngredienteDati, ListaSpesa, RigaIngrediente
 from src.lista_spesa import leggi_lista
 from src.piatto import Piatto, PiattoCreate
 from src.ricette import (
+    IngredienteDuplicato,
+    IngredienteInUso,
     RicettaNonValida,
+    UnitaDiverse,
     elenca_ingredienti,
+    elimina_ingrediente,
+    modifica_ingrediente,
     ricette_dei_piatti,
     salva_ricetta_piatto,
+    unisci_ingredienti,
 )
 from src.richiesta_menu import Richiesta
 from src.risposta_menu import Risposta, SettimanaRiepilogo
@@ -42,10 +48,13 @@ def _errore_ricetta(e: RicettaNonValida) -> HTTPException:
     """409 con le righe della ricetta in conflitto con il catalogo.
 
     Chiave "ingredienti" e non "righe": in aggiungi-piatti "righe" indica gia'
-    i PIATTI duplicati, e il frontend le evidenzia.
+    i PIATTI duplicati, e il frontend le evidenzia. "piatto" dice a quale
+    piatto del batch appartiene la ricetta sbagliata.
     """
-    return HTTPException(status_code=409,
-                         detail={"messaggio": e.messaggio, "ingredienti": e.righe})
+    dettaglio: dict[str, object] = {"messaggio": e.messaggio, "ingredienti": e.righe}
+    if e.piatto is not None:
+        dettaglio["piatto"] = e.piatto
+    return HTTPException(status_code=409, detail=dettaglio)
 
 
 @router.post("/salva")
@@ -198,6 +207,55 @@ def elimina_settimana(data_inizio: date, db: Session = Depends(get_db)) -> dict[
 def catalogo_ingredienti(db: Session = Depends(get_db)) -> list[Ingrediente]:
     """Il catalogo, da cui l'interfaccia propone gli ingredienti gia' esistenti."""
     return elenca_ingredienti(db)
+
+
+@router.put("/ingredienti/{id}")
+def modifica_ingrediente_catalogo(id: int, dati: IngredienteDati,
+                                  db: Session = Depends(get_db)) -> dict[str, str]:
+    """Rinomina o corregge un ingrediente: vale per tutte le ricette che lo usano.
+
+    409 se il nome appartiene a un altro ingrediente (vanno uniti, non resi
+    omonimi: e' il nome a identificarli nelle ricette inviate dai form).
+    """
+    try:
+        trovato = modifica_ingrediente(db, id, dati)
+    except IngredienteDuplicato as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    if not trovato:
+        raise HTTPException(status_code=404, detail=f"Nessun ingrediente con id {id}.")
+    return {"status": "updated"}
+
+
+@router.delete("/ingredienti/{id}")
+def elimina_ingrediente_catalogo(id: int, db: Session = Depends(get_db)) -> dict[str, str]:
+    """Elimina un ingrediente non usato da nessuna ricetta (409 se usato)."""
+    try:
+        trovato = elimina_ingrediente(db, id)
+    except IngredienteInUso as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    if not trovato:
+        raise HTTPException(status_code=404, detail=f"Nessun ingrediente con id {id}.")
+    return {"status": "deleted"}
+
+
+@router.post("/ingredienti/{id}/unisci/{destinazione}")
+def unisci_ingrediente(id: int, destinazione: int,
+                       db: Session = Depends(get_db)) -> dict[str, str | int]:
+    """Riunisce l'ingrediente `id` in `destinazione` e lo elimina.
+
+    Tutte le ricette passano a `destinazione`; se una le aveva entrambe le
+    quantita' si sommano. 409 se le unita' sono diverse.
+    """
+    if id == destinazione:
+        raise HTTPException(status_code=422, detail="Un ingrediente non si unisce a se stesso.")
+    try:
+        spostate = unisci_ingredienti(db, id, destinazione)
+    except UnitaDiverse as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    if spostate is None:
+        raise HTTPException(status_code=404, detail="Ingrediente inesistente.")
+    return {"status": "merged", "righe_spostate": spostate}
 
 
 @router.get("/ricette")

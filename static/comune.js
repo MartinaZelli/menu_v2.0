@@ -400,6 +400,7 @@ function mostraListaSpesa(lista) {
 const PAGINE = [
     { href: "index.html", testo: "🏠 Generatore Menu" },
     { href: "piatti.html", testo: "🍲 Gestione Piatti" },
+    { href: "ingredienti.html", testo: "🥕 Ingredienti" },
     { href: "storico.html", testo: "📚 Menu salvati" },
 ];
 
