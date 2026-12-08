@@ -40,6 +40,20 @@ class Ruolo(Enum):
     PIETANZA = "pietanza"
     CONTORNO = "contorno"
 
+class Unita(Enum):
+    """Unita' di misura di un ingrediente, del sistema metrico.
+
+    Una sola per ingrediente: e' cio' che permette di sommare le quantita'
+    nella lista della spesa senza conversioni. Grammi e millilitri e non kg e
+    litri, perche' nelle ricette per una persona le quantita' sono piccole; la
+    lista mostra i kg e i litri quando i totali crescono.
+
+    "pz" non e' un'unita' di misura ma un conteggio: 2 uova, 1 limone.
+    """
+    GRAMMI = "g"
+    MILLILITRI = "ml"
+    PEZZI = "pz"
+
 GIORNI_LAVORATIVI_DEFAULT = list(Giorni_settimana)[:5]
 
 

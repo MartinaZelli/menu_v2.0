@@ -26,7 +26,7 @@ from src.database import Base, MacroDB, PastoSalvatoDB, PiattoDB, SettimanaDB
 from src.migrazioni import configurazione
 
 RADICE = Path(__file__).resolve().parent.parent
-TESTA = "0004"
+TESTA = "0005"
 
 
 @pytest.fixture
@@ -198,3 +198,30 @@ def test_la_0004_aggiunge_il_ruolo_e_i_vecchi_pasti_restano_pietanze(engine_file
     with Session(engine_file) as sessione:
         pasto = sessione.scalars(select(PastoSalvatoDB)).one()
     assert (pasto.nome_manuale, pasto.ruolo) == ("Pizza", None)
+
+
+def test_la_0005_aggiunge_ingredienti_e_lista_senza_toccare_i_menu_salvati(
+    engine_file: Engine,
+) -> None:
+    """Database alla 0004 (il cluster con la 1.1.0) con un menu salvato.
+
+    Dopo la 0005 le persone sono NULL (= PERSONE_DEFAULT) e le tabelle nuove
+    esistono, vuote.
+    """
+    _migra(engine_file, "0004")
+    with engine_file.begin() as connessione:
+        connessione.exec_driver_sql(
+            "INSERT INTO settimane (id, data_inizio) VALUES (1, '2026-12-07')")
+        connessione.exec_driver_sql(
+            "INSERT INTO pasti_salvati (settimana_id, giorno, momento, nome_manuale, ruolo) "
+            "VALUES (1, 'lunedi', 'cena', 'Pizza', 'pietanza')")
+
+    _migra(engine_file)
+
+    tabelle = set(inspect(engine_file).get_table_names())
+    assert {"ingredienti", "piatto_ingredienti", "pasto_ingredienti",
+            "liste_spesa", "voci_lista_spesa"} <= tabelle
+    with Session(engine_file) as sessione:
+        pasto = sessione.scalars(select(PastoSalvatoDB)).one()
+        settimana = sessione.scalars(select(SettimanaDB)).one()
+    assert (pasto.nome_manuale, pasto.persone, settimana.persone) == ("Pizza", None, None)
