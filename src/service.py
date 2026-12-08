@@ -4,21 +4,31 @@ from datetime import date
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from src.costanti import GIORNI, ID_SEGNAPOSTO, MOMENTI, PERSONE_DEFAULT
 from src.database import MacroDB, PastoSalvatoDB, PiattoDB, SettimanaDB
 from src.enums import Giorni_settimana, Ruolo, Stagione, Tipologia, valore_enum
+from src.ingredienti import ListaSpesa, RigaIngrediente
+from src.lista_spesa import componi_lista, leggi_lista, occorrenze, salva_lista
 from src.piatto import Piatto, PiattoCreate, PiattoNelMenu
+from src.ricette import (
+    RicettaNonValida,
+    copia_ricetta_nei_pasti,
+    ricette_dei_pasti,
+    salva_ricetta_pasto,
+    salva_ricetta_piatto,
+)
 from src.richiesta_menu import Richiesta
-from src.risposta_menu import Pasti, Pasti_settimana, Risposta, SettimanaRiepilogo
+from src.risposta_menu import (
+    Pasti,
+    Pasti_settimana,
+    PresenzaSlot,
+    Risposta,
+    SettimanaRiepilogo,
+)
 
-# Chiavi dei giorni SENZA accento: sono i nomi dei campi di Pasti_settimana e i
-# valori della colonna pasti_salvati.giorno. Prima la stessa lista era ripetuta
-# in ogni funzione che la usava.
-GIORNI: list[str] = ["lunedi", "martedi", "mercoledi", "giovedi", "venerdi", "sabato", "domenica"]
-MOMENTI: list[str] = ["pranzo", "cena"]
-
-# Valore sentinella dei pasti che non corrispondono a un piatto in archivio:
-# i segnaposto "Manca ..." del generatore e i pasti scritti a mano.
-ID_SEGNAPOSTO: int = 999
+# GIORNI, MOMENTI e ID_SEGNAPOSTO stanno in src/costanti.py (vedi il perche'
+# la'); importati qui restano raggiungibili come src.service.GIORNI ecc.
+__all__ = ["GIORNI", "ID_SEGNAPOSTO", "MOMENTI", "RicettaNonValida"]
 
 
 def stagione_compatibile(stagione: str | None, richieste: list[str]) -> bool:
@@ -238,8 +248,19 @@ def _scegli_pietanze(tutti_piatti: list[PiattoDB], richiesta: Richiesta, giorni_
     return legami
 
 
-def _nel_menu(piatto: Piatto, ruolo: Ruolo) -> PiattoNelMenu:
-    return PiattoNelMenu(**piatto.model_dump(), ruolo=ruolo)
+def _nel_menu(piatto: Piatto, ruolo: Ruolo,
+              ingredienti: list[RigaIngrediente] | None = None) -> PiattoNelMenu:
+    """Colloca un piatto nel menu con il suo ruolo.
+
+    Il piatto puo' essere gia' un PiattoNelMenu (un pasto bloccato), con il
+    suo ruolo e la sua ricetta: i campi espliciti vincono, e la ricetta di un
+    pasto scritto a mano non si perde.
+    """
+    campi = piatto.model_dump()
+    campi["ruolo"] = ruolo
+    if ingredienti is not None:
+        campi["ingredienti"] = ingredienti
+    return PiattoNelMenu(**campi)
 
 
 def genera_menu_ordinato(db: Session, richiesta: Richiesta) -> Risposta:
@@ -304,13 +325,48 @@ def genera_menu_ordinato(db: Session, richiesta: Richiesta) -> Risposta:
         tabella=Pasti_settimana(**pasti_sett)
     )
 
+def _scrivi_pasti(db_session: Session, settimana: SettimanaDB, risposta: Risposta) -> None:
+    """Una riga di pasti_salvati per piatto, con le persone e le ricette fuori archivio."""
+    presenze = {(p.giorno, p.momento): p.persone for p in risposta.presenze
+                if p.persone != risposta.persone}
+    for g in GIORNI:
+        pasti_giorno = getattr(risposta.tabella, g)
+        for m in MOMENTI:
+            for p in getattr(pasti_giorno, m):
+                fuori_archivio = p.id == ID_SEGNAPOSTO
+                pasto = PastoSalvatoDB(
+                    settimana_id=settimana.id,
+                    giorno=g,
+                    momento=m,
+                    piatto_id=None if fuori_archivio else p.id,
+                    nome_manuale=p.nome if fuori_archivio else None,
+                    proteina_manuale=valore_enum(p.proteina) if fuori_archivio else None,
+                    ruolo=valore_enum(p.ruolo),
+                    persone=presenze.get((g, m)),
+                )
+                db_session.add(pasto)
+                if fuori_archivio and p.ingredienti:
+                    db_session.flush()  # serve l'id del pasto a cui appoggiare la ricetta
+                    salva_ricetta_pasto(db_session, pasto.id, p.ingredienti)
+
+
 def salva_menu_settimanale(db_session: Session, risposta: Risposta) -> bool:
+    """Salva (o sovrascrive) la settimana e RIGENERA la sua lista della spesa.
+
+    Tutto in un solo commit: menu e lista non possono divergere, e una lista
+    che non corrisponde al menu salvato non puo' esistere.
+
+    Solleva RicettaNonValida (un ingrediente scritto a mano con un'unita'
+    diversa da quella del catalogo): e' un errore dell'utente, da mostrargli
+    con un 409, non un "errore nel salvataggio" generico.
+    """
     try:
         settimana = db_session.query(SettimanaDB).filter(
             SettimanaDB.data_inizio == risposta.data_inizio_settimana
         ).first()
 
         if settimana:
+            # Le ricette dei pasti a mano se ne vanno con i pasti (ON DELETE CASCADE).
             db_session.query(PastoSalvatoDB).filter(
                 PastoSalvatoDB.settimana_id == settimana.id
             ).delete()
@@ -319,24 +375,14 @@ def salva_menu_settimanale(db_session: Session, risposta: Risposta) -> bool:
             db_session.add(settimana)
             db_session.flush()
 
-        for g in GIORNI:
-            pasti_giorno = getattr(risposta.tabella, g)
-            for m in MOMENTI:
-                lista = getattr(pasti_giorno, m)
-                for p in lista:
-                    if p:
-                        db_session.add(PastoSalvatoDB(
-                            settimana_id=settimana.id,
-                            giorno=g,
-                            momento=m,
-                            piatto_id=p.id if p.id != ID_SEGNAPOSTO else None,
-                            nome_manuale=p.nome if p.id == ID_SEGNAPOSTO else None,
-                            proteina_manuale=(valore_enum(p.proteina)
-                                              if p.id == ID_SEGNAPOSTO else None),
-                            ruolo=valore_enum(p.ruolo),
-                        ))
+        settimana.persone = risposta.persone
+        _scrivi_pasti(db_session, settimana, risposta)
+        salva_lista(db_session, settimana, componi_lista(occorrenze(db_session, risposta)))
         db_session.commit()
         return True
+    except RicettaNonValida:
+        db_session.rollback()
+        raise
     except Exception as e:  # noqa: BLE001 - confine della richiesta: si risponde False, non si propaga
         db_session.rollback()
         print(f"Errore salvataggio: {e}")
@@ -374,19 +420,21 @@ def elenca_settimane(db: Session) -> list[SettimanaRiepilogo]:
     return [SettimanaRiepilogo(data_inizio=data, pasti=conteggio) for data, conteggio in righe]
 
 
-def _piatto_da_pasto(pasto: PastoSalvatoDB) -> PiattoNelMenu:
+def _piatto_da_pasto(pasto: PastoSalvatoDB,
+                     ricetta: list[RigaIngrediente] | None) -> PiattoNelMenu:
     """Ricostruisce il Piatto di un pasto salvato: l'inverso di salva_menu_settimanale.
 
     Con piatto_id il piatto viene dall'archivio; senza, e' un pasto fuori
     archivio (scritto a mano, segnaposto, o staccato da un piatto modificato o
-    eliminato), salvato per nome e proteina, e torna a essere un id sentinella.
+    eliminato), salvato per nome e proteina, e torna a essere un id sentinella
+    con la sua eventuale ricetta.
     Il ruolo NULL (menu salvati prima dei contorni) vale "pietanza".
     """
     ruolo = Ruolo(pasto.ruolo) if pasto.ruolo else Ruolo.PIETANZA
     if pasto.piatto is not None:
         return _nel_menu(Piatto.model_validate(pasto.piatto), ruolo)
     return _nel_menu(_segnaposto(pasto.nome_manuale or "Pasto senza nome",
-                                 pasto.proteina_manuale), ruolo)
+                                 pasto.proteina_manuale), ruolo, ricetta)
 
 
 def leggi_settimana(db: Session, data_inizio: date) -> Risposta | None:
@@ -407,16 +455,42 @@ def leggi_settimana(db: Session, data_inizio: date) -> Risposta | None:
         .order_by(PastoSalvatoDB.id)
         .all()
     )
+    ricette = ricette_dei_pasti(db, {p.id for p in pasti if p.piatto_id is None})
     tabella: dict[str, Pasti] = {g: Pasti() for g in GIORNI}
+    presenze: dict[tuple[str, str], int] = {}
     for pasto in pasti:
         # Una riga con giorno o momento sconosciuto non deve far fallire la
         # lettura dell'intera settimana: viene saltata.
         if pasto.giorno not in tabella or pasto.momento not in MOMENTI:
             continue
-        getattr(tabella[pasto.giorno], pasto.momento).append(_piatto_da_pasto(pasto))
+        piatto = _piatto_da_pasto(pasto, ricette.get(pasto.id))
+        getattr(tabella[pasto.giorno], pasto.momento).append(piatto)
+        if pasto.persone is not None:
+            presenze[(pasto.giorno, pasto.momento)] = pasto.persone
 
-    return Risposta(giorno_inizio_settimana=_giorno_inizio(data_inizio),
-                    data_inizio_settimana=data_inizio, tabella=Pasti_settimana(**tabella))
+    return Risposta(
+        giorno_inizio_settimana=_giorno_inizio(data_inizio),
+        data_inizio_settimana=data_inizio,
+        tabella=Pasti_settimana(**tabella),
+        persone=settimana.persone or PERSONE_DEFAULT,
+        presenze=[PresenzaSlot(giorno=g, momento=m, persone=n)
+                  for (g, m), n in presenze.items()],
+    )
+
+
+def crea_lista_da_salvata(db: Session, data_inizio: date) -> ListaSpesa | None:
+    """Crea la lista di una settimana gia' salvata. None se la settimana non c'e'.
+
+    Serve alle settimane salvate prima della 1.2.0, che non hanno una lista:
+    per tutte le altre la lista nasce con il salvataggio del menu.
+    """
+    risposta = leggi_settimana(db, data_inizio)
+    settimana = db.query(SettimanaDB).filter(SettimanaDB.data_inizio == data_inizio).first()
+    if risposta is None or settimana is None:
+        return None
+    salva_lista(db, settimana, componi_lista(occorrenze(db, risposta)))
+    db.commit()
+    return leggi_lista(db, data_inizio)
 
 
 def elimina_settimana(db: Session, data_inizio: date) -> bool:
@@ -424,7 +498,8 @@ def elimina_settimana(db: Session, data_inizio: date) -> bool:
 
     I pasti vanno cancellati prima della settimana: pasti_salvati.settimana_id
     e' una foreign key senza ON DELETE CASCADE. Le due DELETE stanno nella
-    stessa transazione, quindi non puo' restare una settimana a meta'.
+    stessa transazione, quindi non puo' restare una settimana a meta'. Le
+    ricette dei pasti e la lista della spesa le toglie il database (CASCADE).
     """
     settimana = db.query(SettimanaDB).filter(SettimanaDB.data_inizio == data_inizio).first()
     if settimana is None:
@@ -471,8 +546,12 @@ def _indici_duplicati(db: Session, piatti: list[PiattoCreate]) -> list[int]:
     return sorted(duplicati)
 
 
-def aggiungi_piatti(db: Session, piatti: list[PiattoCreate]) -> int:
+def aggiungi_piatti(db: Session, piatti: list[PiattoCreate]) -> list[int]:
     """Inserisce tutti i piatti in una sola transazione: o entrano tutti o nessuno.
+
+    Restituisce gli id assegnati, nell'ordine delle righe: servono a chi
+    aggiunge all'archivio un pasto scritto nel generatore, che da quel momento
+    punta al piatto vero.
 
     Tutto-o-niente perche' dall'interfaccia e' molto piu' semplice correggere
     le righe sbagliate e ripremere "Salva" che capire quali righe sono gia'
@@ -486,9 +565,14 @@ def aggiungi_piatti(db: Session, piatti: list[PiattoCreate]) -> int:
     if duplicati:
         raise PiattiDuplicati(duplicati)
 
-    db.add_all([PiattoDB(**_valori_db(piatto)) for piatto in piatti])
+    nuovi = [PiattoDB(**_valori_db(piatto)) for piatto in piatti]
+    db.add_all(nuovi)
+    db.flush()  # assegna gli id, che servono alle ricette
+    for riga, nuovo in zip(piatti, nuovi, strict=True):
+        if riga.ingredienti is not None:
+            salva_ricetta_piatto(db, nuovo.id, riga.ingredienti)
     db.commit()
-    return len(piatti)
+    return [nuovo.id for nuovo in nuovi]
 
 
 # --- Modifica ed eliminazione con distacco dai menu salvati ---------------------
@@ -510,10 +594,17 @@ def _stacca_dai_menu_salvati(db: Session, piatto: PiattoDB) -> int:
     pasti_salvati.piatto_id e' una foreign key senza ON DELETE, e prima
     l'eliminazione falliva con 409.
 
+    Anche la ricetta viene copiata nei pasti staccati (pasto_ingredienti):
+    senza, una lista ricreata di quella settimana li tratterebbe come piatti
+    senza ingredienti.
+
     Un solo UPDATE per tutti i pasti; restituisce quanti ne ha staccati.
     synchronize_session=False: nessun oggetto PastoSalvatoDB e' caricato in
     questa sessione, quindi non c'e' nulla da riallineare in memoria.
     """
+    pasti_ids = [pid for (pid,) in
+                 db.query(PastoSalvatoDB.id).filter(PastoSalvatoDB.piatto_id == piatto.id)]
+    copia_ricetta_nei_pasti(db, piatto.id, pasti_ids)
     return db.query(PastoSalvatoDB).filter(PastoSalvatoDB.piatto_id == piatto.id).update(
         {
             PastoSalvatoDB.piatto_id: None,
@@ -535,29 +626,44 @@ def _valori_db(dati: PiattoCreate) -> dict[str, object]:
     }
 
 
-def modifica_piatto(db: Session, piatto_id: int, dati: PiattoCreate) -> int | None:
-    """Aggiorna un piatto. None se non esiste; altrimenti i pasti salvati staccati.
+def _aggiorna_campi(db: Session, piatto: PiattoDB, dati: PiattoCreate) -> int:
+    """Applica nome, proteina, ecc. staccando prima lo storico. Restituisce gli staccati.
 
     Se nessun campo cambia non si stacca nulla: risalvare senza modifiche non
-    deve scollegare lo storico. Solleva PiattoDuplicato se il nuovo
-    (nome, proteina) appartiene a un altro piatto.
+    deve scollegare lo storico.
     """
-    piatto = db.get(PiattoDB, piatto_id)
-    if piatto is None:
-        return None
-
     nuovi = _valori_db(dati)
     if all(getattr(piatto, campo) == valore for campo, valore in nuovi.items()):
         return 0
 
     chiave = _chiave_piatto(dati.nome, dati.proteina)
-    altri = db.query(PiattoDB.nome, PiattoDB.proteina).filter(PiattoDB.id != piatto_id).all()
+    altri = db.query(PiattoDB.nome, PiattoDB.proteina).filter(PiattoDB.id != piatto.id).all()
     if any(_chiave_piatto(nome or "", proteina) == chiave for nome, proteina in altri):
         raise PiattoDuplicato(f"Esiste gia' un piatto \"{dati.nome}\" con la stessa proteina.")
 
     staccati = _stacca_dai_menu_salvati(db, piatto)
     for campo, valore in nuovi.items():
         setattr(piatto, campo, valore)
+    return staccati
+
+
+def modifica_piatto(db: Session, piatto_id: int, dati: PiattoCreate) -> int | None:
+    """Aggiorna un piatto e la sua ricetta. None se non esiste; altrimenti i pasti staccati.
+
+    Solleva PiattoDuplicato se il nuovo (nome, proteina) appartiene a un altro
+    piatto, RicettaNonValida se la ricetta non si accorda con il catalogo.
+
+    Cambiare solo la ricetta NON stacca lo storico: di solito e' una
+    correzione, e le liste gia' salvate non cambiano comunque (sono
+    fotografie). L'ordine conta: prima il distacco, che copia la ricetta
+    VECCHIA nei pasti staccati, poi la ricetta nuova.
+    """
+    piatto = db.get(PiattoDB, piatto_id)
+    if piatto is None:
+        return None
+    staccati = _aggiorna_campi(db, piatto, dati)
+    if dati.ingredienti is not None:
+        salva_ricetta_piatto(db, piatto.id, dati.ingredienti)
     db.commit()
     return staccati
 

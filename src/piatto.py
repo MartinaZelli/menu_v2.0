@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field, field_validator
 
 from src.enums import Proteina, Ruolo, Stagione, Tipologia
+from src.ingredienti import Ricetta
 
 
 class PiattoBase(BaseModel):
@@ -54,6 +55,10 @@ class PiattoNelMenu(Piatto):
     """
 
     ruolo: Ruolo = Ruolo.PIETANZA
+    # Solo per i pasti fuori archivio (id sentinella): la ricetta scritta a
+    # mano. Per i piatti d'archivio la ricetta sta nel database e il server
+    # ignora questo campo.
+    ingredienti: Ricetta | None = None
 
 
 class PiattoCreate(PiattoBase):
@@ -72,6 +77,10 @@ class PiattoCreate(PiattoBase):
     # leggere le righe gia' presenti, e una riga storica "imperfetta" non deve
     # far fallire l'intero /menu/elenco-piatti.
     tempo: int = Field(ge=0)
+    # None = la ricetta non si tocca: aggiungi-piatto dei laboratori e i client
+    # che non conoscono il campo si comportano come prima. Una lista (anche
+    # vuota) sostituisce la ricetta.
+    ingredienti: Ricetta | None = None
 
     @field_validator("nome")
     @classmethod

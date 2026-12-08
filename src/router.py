@@ -8,7 +8,15 @@ from sqlalchemy.orm import Session
 import src.service
 from src.database import PiattoDB, get_db
 from src.enums import valore_enum
+from src.ingredienti import Ingrediente, ListaSpesa, RigaIngrediente
+from src.lista_spesa import leggi_lista
 from src.piatto import Piatto, PiattoCreate
+from src.ricette import (
+    RicettaNonValida,
+    elenca_ingredienti,
+    ricette_dei_piatti,
+    salva_ricetta_piatto,
+)
 from src.richiesta_menu import Richiesta
 from src.risposta_menu import Risposta, SettimanaRiepilogo
 
@@ -30,9 +38,23 @@ def genera_menu(richiesta: Richiesta, db: Session = Depends(get_db)) -> Risposta
     return src.service.genera_menu_ordinato(db, richiesta)
 
 
+def _errore_ricetta(e: RicettaNonValida) -> HTTPException:
+    """409 con le righe della ricetta in conflitto con il catalogo.
+
+    Chiave "ingredienti" e non "righe": in aggiungi-piatti "righe" indica gia'
+    i PIATTI duplicati, e il frontend le evidenzia.
+    """
+    return HTTPException(status_code=409,
+                         detail={"messaggio": e.messaggio, "ingredienti": e.righe})
+
+
 @router.post("/salva")
 def salva_menu(risposta: Risposta, db: Session = Depends(get_db)) -> dict[str, str]:
-    successo = src.service.salva_menu_settimanale(db, risposta)
+    """Salva la settimana e rigenera la sua lista della spesa (vedi il service)."""
+    try:
+        successo = src.service.salva_menu_settimanale(db, risposta)
+    except RicettaNonValida as e:
+        raise _errore_ricetta(e) from e
     if not successo:
         raise HTTPException(status_code=500, detail="Errore nel salvataggio del menu")
     return {"status": "success", "message": "Menu salvato con successo"}
@@ -58,8 +80,14 @@ def aggiungi_piatto(piatto: PiattoCreate, db: Session = Depends(get_db)) -> dict
             tipologia=valore_enum(piatto.tipologia),
         )
         db.add(nuovo)
+        if piatto.ingredienti is not None:
+            db.flush()  # serve l'id del piatto a cui appoggiare la ricetta
+            salva_ricetta_piatto(db, nuovo.id, piatto.ingredienti)
         db.commit()
         return {"status": "success"}
+    except RicettaNonValida as e:
+        db.rollback()
+        raise _errore_ricetta(e) from e
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e)) from e
@@ -79,6 +107,9 @@ def modifica_piatto(id: int, piatto: PiattoCreate,
     except src.service.PiattoDuplicato as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e
+    except RicettaNonValida as e:
+        db.rollback()
+        raise _errore_ricetta(e) from e
     if staccati is None:
         raise HTTPException(status_code=404, detail=f"Nessun piatto con id {id}.")
     return {"status": "updated", "pasti_staccati": staccati}
@@ -109,25 +140,31 @@ MAX_PIATTI_PER_BATCH = 100
 def aggiungi_piatti(
     piatti: Annotated[list[PiattoCreate], Body(min_length=1, max_length=MAX_PIATTI_PER_BATCH)],
     db: Session = Depends(get_db),
-) -> dict[str, str | int]:
+) -> dict[str, str | int | list[int]]:
     """Inserisce piu' piatti in una sola transazione: tutti o nessuno.
 
     - riga non valida: 422 di Pydantic, con l'indice della riga in "loc";
     - (nome, proteina) ripetuto nel batch o gia' in archivio: 409 con gli
-      indici delle righe in conflitto, cosi' il frontend le evidenzia.
+      indici delle righe in conflitto, cosi' il frontend le evidenzia;
+    - ricetta in conflitto con il catalogo: 409 con "ingredienti".
+
+    "ids" sono gli id assegnati, nell'ordine delle righe.
     """
     try:
-        inseriti = src.service.aggiungi_piatti(db, piatti)
+        ids = src.service.aggiungi_piatti(db, piatti)
     except src.service.PiattiDuplicati as e:
         raise HTTPException(
             status_code=409,
             detail={"messaggio": "Alcuni piatti esistono gia' o sono ripetuti.",
                     "righe": e.indici},
         ) from e
+    except RicettaNonValida as e:
+        db.rollback()
+        raise _errore_ricetta(e) from e
     except SQLAlchemyError as e:
         db.rollback()
         raise HTTPException(status_code=500, detail="Errore nel salvataggio dei piatti") from e
-    return {"status": "success", "inseriti": inseriti}
+    return {"status": "success", "inseriti": len(ids), "ids": ids}
 
 
 # --- Storico dei menu salvati -------------------------------------------------
@@ -153,3 +190,48 @@ def elimina_settimana(data_inizio: date, db: Session = Depends(get_db)) -> dict[
     if not src.service.elimina_settimana(db, data_inizio):
         raise HTTPException(status_code=404, detail=f"Nessun menu salvato per il {data_inizio}.")
     return {"status": "deleted"}
+
+
+# --- Ingredienti, ricette e lista della spesa ----------------------------------
+
+@router.get("/ingredienti")
+def catalogo_ingredienti(db: Session = Depends(get_db)) -> list[Ingrediente]:
+    """Il catalogo, da cui l'interfaccia propone gli ingredienti gia' esistenti."""
+    return elenca_ingredienti(db)
+
+
+@router.get("/ricette")
+def ricette(db: Session = Depends(get_db)) -> dict[int, list[RigaIngrediente]]:
+    """Le ricette di tutti i piatti d'archivio, in una chiamata: {id_piatto: righe}.
+
+    Endpoint a parte e non un campo di /menu/elenco-piatti: quell'endpoint e'
+    la smoke test dei due laboratori, e la sua forma non cambia.
+    """
+    return ricette_dei_piatti(db)
+
+
+def _non_salvata(data_inizio: date) -> HTTPException:
+    return HTTPException(status_code=404, detail=f"Nessun menu salvato per il {data_inizio}.")
+
+
+@router.get("/settimane/{data_inizio}/lista-spesa")
+def lista_spesa(data_inizio: date, db: Session = Depends(get_db)) -> ListaSpesa:
+    """La lista salvata, cosi' com'era: leggerla non ricalcola nulla."""
+    lista = leggi_lista(db, data_inizio)
+    if lista is None:
+        raise HTTPException(status_code=404,
+                            detail=f"Nessuna lista della spesa per il {data_inizio}.")
+    return lista
+
+
+@router.post("/settimane/{data_inizio}/lista-spesa")
+def crea_lista_spesa(data_inizio: date, db: Session = Depends(get_db)) -> ListaSpesa:
+    """Crea (o ricrea) la lista dal menu salvato.
+
+    Serve alle settimane salvate prima della 1.2.0: per le altre la lista
+    nasce gia' con POST /menu/salva.
+    """
+    lista = src.service.crea_lista_da_salvata(db, data_inizio)
+    if lista is None:
+        raise _non_salvata(data_inizio)
+    return lista
