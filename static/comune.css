@@ -73,6 +73,35 @@ button.btn-piccolo { padding: 4px 10px; font-size: 0.85em; }
 .segnaposto-contorno:hover { background: #f4f7f6; }
 .segnaposto-contorno.nessuno { border-style: solid; border-color: #e5e8e8; background: #fafafa; cursor: default; }
 
+/* --- Persone a tavola (generatore e storico) --- */
+.riga-persone { display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 0.75em; color: #7f8c8d; }
+.riga-persone button { padding: 0 7px; line-height: 1.5; background: #ecf0f1; color: var(--primary); font-size: 1em; }
+.riga-persone.diverso { color: #d35400; font-weight: bold; }
+/* Pasto a cui non mangia nessuno: resta nel menu, ma fuori dalla lista. */
+.pasto.a-tavola-nessuno .piatto-card, .pasto.a-tavola-nessuno .segnaposto-contorno { opacity: 0.4; }
+
+/* --- Editor degli ingredienti (archivio e generatore) --- */
+.righe-ingredienti { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.riga-ingrediente { display: grid; grid-template-columns: 1fr 70px 62px auto auto; gap: 4px; align-items: center; padding: 4px; border-radius: 4px; }
+.riga-ingrediente input, .riga-ingrediente select { padding: 5px; min-width: 0; width: 100%; box-sizing: border-box; }
+.riga-ingrediente .spunta { font-weight: normal; font-size: 0.8em; white-space: nowrap; display: flex; align-items: center; gap: 3px; }
+.riga-ingrediente .spunta input { width: auto; }
+.riga-ingrediente .stato-ingrediente { grid-column: 1 / -1; font-size: 0.75em; min-height: 0; }
+.riga-ingrediente .stato-ingrediente:empty { display: none; }
+.riga-ingrediente .stato-ingrediente.esistente { color: var(--ok); }
+.riga-ingrediente .stato-ingrediente.nuovo { color: #d35400; }
+.riga-ingrediente.in-errore { background: #fdecea; }
+
+/* --- Lista della spesa --- */
+#dialogo-lista { border: none; border-radius: 12px; padding: 20px; width: 460px; max-width: calc(100vw - 40px); max-height: 85vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+#dialogo-lista::backdrop { background: rgba(0,0,0,0.4); }
+#dialogo-lista h3 { margin-top: 0; }
+#dialogo-lista h4 { margin: 16px 0 6px; border-bottom: 1px solid #eee; padding-bottom: 4px; }
+#dialogo-lista .sottotitolo { font-size: 0.85em; color: #7f8c8d; margin-top: -6px; }
+#dialogo-lista ul { list-style: none; padding: 0; margin: 0; }
+#dialogo-lista li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px dotted #eee; }
+#dialogo-lista .bottoni { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+
 /* --- Messaggi temporanei al posto di alert() --- */
 #messaggio { position: fixed; bottom: 20px; right: 20px; padding: 12px 18px; border-radius: 6px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.2); z-index: 2000; display: none; max-width: 400px; }
 #messaggio.ok { background: var(--ok); }
@@ -109,4 +138,8 @@ button.btn-piccolo { padding: 4px 10px; font-size: 0.85em; }
 
 @media (max-width: 700px) {
     #messaggio { left: 8px; right: 8px; bottom: 8px; max-width: none; }
+    /* Riga ingrediente su due righe: nome intero sopra, il resto sotto. */
+    .riga-ingrediente { grid-template-columns: 1fr 62px auto auto; }
+    .riga-ingrediente [data-campo=nome] { grid-column: 1 / -1; }
+    .riga-persone button { padding: 2px 10px; }  /* bersaglio piu' grande per il dito */
 }

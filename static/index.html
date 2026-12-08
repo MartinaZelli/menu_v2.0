@@ -35,9 +35,16 @@
         #modal-editor {
             display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
             background: white; padding: 25px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); z-index: 1000;
-            width: 300px; max-width: calc(100vw - 40px); box-sizing: border-box;
+            width: 440px; max-width: calc(100vw - 40px); max-height: 90vh; overflow-y: auto; box-sizing: border-box;
         }
-        #modal-editor input, #modal-editor select { width: 100%; box-sizing: border-box; }
+        #modal-editor .filter-group > input, #modal-editor .filter-group > select { width: 100%; box-sizing: border-box; }
+        #modal-editor .sezione { border-top: 1px solid #eee; padding-top: 10px; margin-bottom: 12px; }
+        #modal-editor .nota { font-size: 0.8em; color: #7f8c8d; margin: 4px 0 8px; }
+        #modal-editor .campi-archivio { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: center; margin-top: 8px; }
+        #modal-editor .campi-archivio input[type=number], #modal-editor .campi-archivio select { width: 100%; box-sizing: border-box; }
+        #modal-editor .spunta-archivio { font-weight: normal; display: flex; gap: 6px; align-items: center; }
+        #modal-editor .errore { color: var(--errore); font-size: 0.85em; min-height: 1em; margin-bottom: 6px; }
+        #persone { width: 70px; }
         .overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.4); z-index: 999; backdrop-filter: blur(2px); }
 
         @media (max-width: 700px) {
@@ -81,9 +88,14 @@
             <label for="data-inizio">Dal giorno</label>
             <input type="date" id="data-inizio" onchange="cambiaData()">
         </div>
+        <div class="filter-group">
+            <label for="persone">Persone</label>
+            <input type="number" id="persone" min="1" max="20" value="2" onchange="cambiaPersoneSettimana()">
+        </div>
         <div class="pulsanti">
             <button onclick="generaMenu()">✨ Genera</button>
             <button onclick="accettaESalvaMenu()" class="btn-ok">✅ Salva</button>
+            <button onclick="creaListaSpesa()" class="btn-ok">🛒 Lista della spesa</button>
             <button onclick="resetMenu()" class="btn-errore">Svuota</button>
         </div>
     </div>
@@ -100,7 +112,7 @@
         <h3 id="modal-titolo" style="margin-top:0">Blocca Pasto</h3>
         <div class="filter-group" style="margin-bottom: 10px;">
             <label for="edit-nome">Cosa vuoi mangiare?</label>
-            <input type="text" id="edit-nome" list="suggerimenti" placeholder="Scrivi o scegli dall'archivio">
+            <input type="text" id="edit-nome" list="suggerimenti" placeholder="Scrivi o scegli dall'archivio" oninput="aggiornaEditorPerNome()">
             <datalist id="suggerimenti"></datalist>
         </div>
         <div class="filter-group" id="gruppo-proteina" style="margin-bottom: 15px;">
@@ -115,10 +127,36 @@
                 <option value="latticini">Latticini</option>
             </select>
         </div>
+        <div id="nota-archivio" class="nota"></div>
+        <div id="sezione-a-mano">
+            <div class="sezione">
+                <label>Ingredienti <span style="font-weight:normal">(facoltativi, quantità per una persona)</span></label>
+                <p class="nota">Senza ingredienti il pasto compare nella lista della spesa come voce unica.</p>
+                <div id="edit-ingredienti"></div>
+            </div>
+            <div class="sezione">
+                <label class="spunta-archivio"><input type="checkbox" id="edit-in-archivio" onchange="mostraCampiArchivio()"> Aggiungi anche all'archivio</label>
+                <div class="campi-archivio" id="campi-archivio" style="display:none">
+                    <label for="edit-tipologia">Tipologia</label>
+                    <select id="edit-tipologia">
+                        <option value="primo">primo</option><option value="secondo">secondo</option>
+                        <option value="unico">unico</option><option value="contorno">contorno</option>
+                    </select>
+                    <label for="edit-stagione">Stagione</label>
+                    <select id="edit-stagione">
+                        <option value="generico">generico</option><option value="estate">estate</option>
+                        <option value="mezza stagione">mezza stagione</option><option value="inverno">inverno</option>
+                    </select>
+                    <label for="edit-tempo">Minuti</label><input type="number" id="edit-tempo" min="0" step="5" value="30">
+                    <label for="edit-lavoro">Per lavoro</label><input type="checkbox" id="edit-lavoro">
+                </div>
+            </div>
+        </div>
+        <div class="errore" id="edit-errore"></div>
         <input type="hidden" id="edit-giorno">
         <input type="hidden" id="edit-momento">
         <input type="hidden" id="edit-ruolo">
-        <button onclick="salvaPastoManuale()" style="width:100%; margin-bottom:5px">Salva e Blocca</button>
+        <button onclick="salvaPastoManuale()" id="btn-salva-pasto" style="width:100%; margin-bottom:5px">Salva e Blocca</button>
         <button onclick="nessunContorno()" id="btn-nessun-contorno" class="btn-neutro" style="width:100%; margin-bottom:5px">🚫 Nessun contorno</button>
         <button onclick="rimuoviBlocco()" class="btn-neutro" style="width:100%;">Rimuovi Blocco</button>
     </div>
@@ -132,11 +170,14 @@
         // - pastiBloccati: i pasti fissati dall'utente, che il generatore deve rispettare;
         // - dataCorrente: la data a cui si riferiscono tabella e blocchi (serve
         //   a spostarli per posizione quando la data cambia);
-        // - dataOrigine: se il menu viene dallo storico, la data con cui e' salvato.
+        // - dataOrigine: se il menu viene dallo storico, la data con cui e' salvato;
+        // - presenze: persone dei singoli pasti quando sono diverse da quelle
+        //   della settimana (campo "Persone"), chiave "giorno_momento".
         let ultimoMenuServer = null;
         let pastiBloccati = [];
         let dataCorrente = null;
         let dataOrigine = null;
+        let presenze = {};
 
         window.onload = async () => {
             const parametri = new URLSearchParams(location.search);
@@ -159,7 +200,7 @@
             renderTable();
             aggiornaBanner();
             VISTA_COMPATTA.addEventListener("change", renderTable);
-            await caricaArchivio();
+            await Promise.all([caricaArchivio(), caricaCatalogo()]);
         };
 
         // --- Stagioni ----------------------------------------------------
@@ -197,6 +238,12 @@
                 for (const blocco of pastiBloccati) {
                     blocco.giorno = rimappaGiorno(blocco.giorno, dataCorrente, nuova);
                 }
+                const spostate = {};
+                for (const [chiave, persone] of Object.entries(presenze)) {
+                    const [giorno, momento] = chiave.split("_");
+                    spostate[`${rimappaGiorno(giorno, dataCorrente, nuova)}_${momento}`] = persone;
+                }
+                presenze = spostate;
             }
             dataCorrente = nuova;
             renderTable();
@@ -217,6 +264,8 @@
             impostaData(dataDaIso(settimana.data_inizio_settimana));
             dataOrigine = settimana.data_inizio_settimana;
             ultimoMenuServer = settimana.tabella;
+            document.getElementById("persone").value = settimana.persone;
+            presenze = Object.fromEntries(settimana.presenze.map(p => [`${p.giorno}_${p.momento}`, p.persone]));
             return true;
         }
 
@@ -294,10 +343,53 @@
                 : "";
         }
 
+        // --- Persone ---------------------------------------------------------
+
+        function personeSettimana() {
+            const valore = parseInt(document.getElementById("persone").value, 10);
+            return Number.isInteger(valore) && valore >= 1 ? valore : 1;
+        }
+
+        function personeDelPasto(giorno, momento) {
+            return presenze[`${giorno}_${momento}`] ?? personeSettimana();
+        }
+
+        // Contatore - / + sotto il pasto. Tornando al numero della settimana
+        // l'eccezione sparisce: cosi' cambiare "Persone" vale di nuovo per tutti.
+        function cambiaPersone(giorno, momento, delta) {
+            const nuovo = Math.min(20, Math.max(0, personeDelPasto(giorno, momento) + delta));
+            const chiave = `${giorno}_${momento}`;
+            if (nuovo === personeSettimana()) delete presenze[chiave];
+            else presenze[chiave] = nuovo;
+            renderTable();
+        }
+
+        function cambiaPersoneSettimana() {
+            // Le eccezioni uguali al nuovo valore non sono piu' eccezioni.
+            for (const [chiave, persone] of Object.entries(presenze)) {
+                if (persone === personeSettimana()) delete presenze[chiave];
+            }
+            renderTable();
+        }
+
+        function rigaPersone(giorno, momento) {
+            const persone = personeDelPasto(giorno, momento);
+            const diverso = persone !== personeSettimana();
+            const titolo = persone === 0 ? "nessuno a tavola: fuori dalla lista della spesa" : "persone a questo pasto";
+            return `<div class="riga-persone ${diverso ? "diverso" : ""}" title="${titolo}">
+                <button onclick="cambiaPersone('${giorno}', '${momento}', -1)" title="Una persona in meno">−</button>
+                <span>👤 ${persone}</span>
+                <button onclick="cambiaPersone('${giorno}', '${momento}', 1)" title="Una persona in più">+</button>
+            </div>`;
+        }
+
         function cellaPasto(giorno, momento) {
+            const pietanza = pastoDellaCella(giorno, momento, "pietanza").pasto;
+            const nessuno = personeDelPasto(giorno, momento) === 0;
             return `
                 <td class="cella-pasto">
-                    <div class="pasto">${schedaPiatto(giorno, momento, "pietanza")}${parteContorno(giorno, momento)}</div>
+                    <div class="pasto ${nessuno ? "a-tavola-nessuno" : ""}">${schedaPiatto(giorno, momento, "pietanza")}${parteContorno(giorno, momento)}</div>
+                    ${pietanza ? rigaPersone(giorno, momento) : ""}
                 </td>`;
         }
 
@@ -342,9 +434,42 @@
             document.getElementById("edit-nome").value = daMostrare ? daMostrare.nome : "";
             document.getElementById("edit-proteina").value = daMostrare && daMostrare.proteina ? daMostrare.proteina : "";
 
+            // Ingredienti: quelli del pasto a mano, se ne ha; l'archivio porta i suoi.
+            const ricetta = daMostrare && daMostrare.id === ID_SEGNAPOSTO ? daMostrare.ingredienti || [] : [];
+            disegnaEditorIngredienti(document.getElementById("edit-ingredienti"), ricetta);
+            document.getElementById("edit-in-archivio").checked = false;
+            document.getElementById("edit-tipologia").value = ruolo === "contorno" ? "contorno" : "unico";
+            document.getElementById("edit-errore").textContent = "";
+            mostraCampiArchivio();
+            aggiornaEditorPerNome();
+
             document.getElementById("modal-editor").style.display = "block";
             document.getElementById("overlay").style.display = "block";
             document.getElementById("edit-nome").focus();
+        }
+
+        function piattoDiArchivio(nome, ruolo) {
+            const chiave = nome.trim().toLowerCase();
+            return piattiPerRuolo(ruolo).find(p => p.nome.toLowerCase() === chiave) || null;
+        }
+
+        // Un piatto dell'archivio ha gia' la sua ricetta (si modifica in
+        // Gestione piatti): ingredienti e "aggiungi all'archivio" valgono
+        // solo per un pasto scritto a mano.
+        function aggiornaEditorPerNome() {
+            const { ruolo } = datiEditor();
+            const nome = document.getElementById("edit-nome").value;
+            const daArchivio = nome.trim() ? piattoDiArchivio(nome, ruolo) : null;
+            document.getElementById("sezione-a-mano").style.display = daArchivio ? "none" : "";
+            document.getElementById("nota-archivio").textContent = daArchivio
+                ? "📚 Piatto dell'archivio: gli ingredienti sono quelli della sua ricetta (Gestione piatti)."
+                : "";
+        }
+
+        function mostraCampiArchivio() {
+            const visibile = document.getElementById("edit-in-archivio").checked;
+            document.getElementById("campi-archivio").style.display = visibile ? "" : "none";
+            document.getElementById("btn-salva-pasto").textContent = visibile ? "Salva in archivio e Blocca" : "Salva e Blocca";
         }
 
         function chiudiEditor() {
@@ -360,29 +485,85 @@
             };
         }
 
-        function salvaPastoManuale() {
+        function bloccaPiatto(giorno, momento, ruolo, piatto) {
+            const indice = trovaBlocco(giorno, momento, ruolo);
+            if (indice !== -1) pastiBloccati.splice(indice, 1);
+            pastiBloccati.push({ giorno, momento, ruolo, piatto });
+            chiudiEditor();
+            renderTable();
+        }
+
+        // Crea il piatto in archivio (con la sua ricetta) e restituisce il
+        // piatto con l'id vero, o null se il server lo rifiuta: in quel caso
+        // l'errore resta scritto nell'editor, che rimane aperto.
+        async function aggiungiInArchivio(piatto, ingredienti, elementi) {
+            const tempo = document.getElementById("edit-tempo").value;
+            const nuovo = {
+                nome: piatto.nome,
+                proteina: piatto.proteina,
+                tipologia: document.getElementById("edit-tipologia").value,
+                stagione: document.getElementById("edit-stagione").value,
+                tempo: tempo === "" ? 0 : Number(tempo),
+                adatto_al_lavoro: document.getElementById("edit-lavoro").checked,
+                ingredienti,
+            };
+            const res = await fetch("/menu/aggiungi-piatti", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify([nuovo]),
+            });
+            if (!res.ok) {
+                const { messaggio, indici } = await erroriRicetta(res);
+                segnaRigheIngredienti(elementi, indici);
+                document.getElementById("edit-errore").textContent = res.status === 409 && !indici.length
+                    ? "Esiste già un piatto con questo nome e questa proteina." : messaggio;
+                return null;
+            }
+            const { ids } = await res.json();
+            // Archivio e catalogo sono cambiati: si ricaricano per i suggerimenti.
+            await Promise.all([caricaArchivio(), caricaCatalogo()]);
+            const { ingredienti: _, ...senzaRicetta } = nuovo;
+            return { ...senzaRicetta, id: ids[0] };
+        }
+
+        async function salvaPastoManuale() {
             const { giorno, momento, ruolo } = datiEditor();
             const nome = document.getElementById("edit-nome").value.trim();
             const proteina = ruolo === "contorno" ? null : (document.getElementById("edit-proteina").value || null);
+            const errore = document.getElementById("edit-errore");
+            errore.textContent = "";
 
             if (!nome) {
-                mostraMessaggio("Inserisci un nome!", "errore");
+                errore.textContent = "Inserisci un nome.";
                 return;
             }
 
             // Un nome che corrisponde a un piatto dell'archivio blocca quel piatto
-            // (con id, tempo e tipologia veri); altrimenti diventa un pasto fuori archivio.
-            const daArchivio = piattiPerRuolo(ruolo).find(p => p.nome.toLowerCase() === nome.toLowerCase());
-            const piatto = daArchivio
-                ? { ...daArchivio, ruolo }
-                : { id: ID_SEGNAPOSTO, nome, proteina, tempo: 15, adatto_al_lavoro: true, ruolo };
+            // (con id, tempo, tipologia e ricetta veri).
+            const daArchivio = piattoDiArchivio(nome, ruolo);
+            if (daArchivio) {
+                bloccaPiatto(giorno, momento, ruolo, { ...daArchivio, ruolo });
+                return;
+            }
 
-            const indice = trovaBlocco(giorno, momento, ruolo);
-            if (indice !== -1) pastiBloccati.splice(indice, 1);
-            pastiBloccati.push({ giorno, momento, ruolo, piatto });
+            const { righe, elementi } = leggiEditorIngredienti(document.getElementById("edit-ingredienti"));
+            const problema = problemaIngredienti(righe);
+            if (problema) {
+                errore.textContent = problema;
+                return;
+            }
 
-            chiudiEditor();
-            renderTable();
+            const piatto = { id: ID_SEGNAPOSTO, nome, proteina, tempo: 15, adatto_al_lavoro: true, ruolo,
+                             ingredienti: righe.length ? righe : null };
+            if (!document.getElementById("edit-in-archivio").checked) {
+                bloccaPiatto(giorno, momento, ruolo, piatto);
+                return;
+            }
+            const salvato = await aggiungiInArchivio(piatto, righe, elementi);
+            if (salvato) {
+                mostraMessaggio(`"${nome}" aggiunto all'archivio.`);
+                bloccaPiatto(giorno, momento, ruolo, { ...salvato, ruolo });
+            }
         }
 
         // "Nessun contorno" e' un blocco senza piatto: il generatore non ne
@@ -430,18 +611,12 @@
             return confirm(`Esiste già un menu salvato dal ${descriviData(dataDaIso(dataIso))}. Sovrascriverlo?`);
         }
 
-        async function accettaESalvaMenu() {
-            if (!ultimoMenuServer) {
-                mostraMessaggio("Genera prima un menu per poterlo salvare!", "errore");
-                return;
-            }
-            const dataIso = document.getElementById("data-inizio").value;
-
-            // I pasti bloccati dopo l'ultima generazione vivono solo in pastiBloccati:
-            // renderTable() li disegna, ma non li scrive in ultimoMenuServer. Senza
-            // questa fusione l'utente bloccava un piatto, lo vedeva col lucchetto,
-            // salvava, e nel database finiva quello vecchio. Si salva quindi
-            // esattamente cio' che e' a video: per ogni slot pietanza e contorno.
+        // Il menu esattamente com'e' a video. I pasti bloccati dopo l'ultima
+        // generazione vivono solo in pastiBloccati: renderTable() li disegna,
+        // ma non li scrive in ultimoMenuServer. Senza questa fusione l'utente
+        // bloccava un piatto, lo vedeva col lucchetto, salvava, e nel database
+        // finiva quello vecchio. Per ogni slot: pietanza e contorno.
+        function menuAVideo() {
             const tabella = {};
             for (const giorno of GIORNI_KEY) {
                 tabella[giorno] = {};
@@ -452,28 +627,65 @@
                         .map(x => ({ ...x.pasto, ruolo: x.ruolo }));
                 }
             }
+            return {
+                data_inizio_settimana: document.getElementById("data-inizio").value,
+                tabella,
+                persone: personeSettimana(),
+                presenze: Object.entries(presenze).map(([chiave, persone]) => {
+                    const [giorno, momento] = chiave.split("_");
+                    return { giorno, momento, persone };
+                }),
+            };
+        }
 
+        // Salva il menu (e con lui la sua lista della spesa, che il server
+        // rigenera nella stessa transazione). true se riuscito.
+        async function salvaSuServer() {
+            if (!ultimoMenuServer) {
+                mostraMessaggio("Genera prima un menu per poterlo salvare!", "errore");
+                return false;
+            }
+            const menu = menuAVideo();
             try {
-                if (!(await confermaSovrascrittura(dataIso))) return;
+                if (!(await confermaSovrascrittura(menu.data_inizio_settimana))) return false;
                 const res = await fetch("/menu/salva", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ data_inizio_settimana: dataIso, tabella: tabella }),
+                    body: JSON.stringify(menu),
                 });
                 if (!res.ok) {
-                    mostraMessaggio(await messaggioErrore(res), "errore");
-                    return;
+                    mostraMessaggio((await erroriRicetta(res)).messaggio, "errore");
+                    return false;
                 }
-                mostraMessaggio(`Menu dal ${descriviData(dataSelezionata())} salvato.`);
                 // Da qui in poi si sta modificando il menu appena salvato:
                 // l'indirizzo lo riflette, cosi' un ricaricamento riapre questo.
-                dataOrigine = dataIso;
-                history.replaceState(null, "", `?settimana=${dataIso}`);
+                dataOrigine = menu.data_inizio_settimana;
+                history.replaceState(null, "", `?settimana=${dataOrigine}`);
                 aggiornaBanner();
+                return true;
             } catch (errore) {
                 console.error(errore);
                 mostraMessaggio("Errore di connessione al server.", "errore");
+                return false;
             }
+        }
+
+        async function accettaESalvaMenu() {
+            if (await salvaSuServer()) {
+                mostraMessaggio(`Menu dal ${descriviData(dataSelezionata())} salvato, con la sua lista della spesa.`);
+            }
+        }
+
+        // "Lista della spesa" = salva + mostra: la lista appartiene sempre a
+        // un menu salvato, e cosi' la si ritrova riaprendo la settimana.
+        async function creaListaSpesa() {
+            if (!(await salvaSuServer())) return;
+            const res = await fetch(`/menu/settimane/${encodeURIComponent(dataOrigine)}/lista-spesa`);
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return;
+            }
+            mostraListaSpesa(await res.json());
         }
 
         async function generaMenu() {
@@ -516,6 +728,7 @@
         // Svuota tutto: menu corrente, blocchi e collegamento allo storico.
         function resetMenu() {
             pastiBloccati = [];
+            presenze = {};
             ultimoMenuServer = null;
             dataOrigine = null;
             history.replaceState(null, "", location.pathname);

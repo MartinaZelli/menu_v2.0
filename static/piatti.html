@@ -35,7 +35,9 @@
 
         /* Finestra di modifica: <dialog> nativo, con showModal() il browser
            gestisce da solo sfondo, focus e chiusura con Esc. */
-        #dialogo-modifica { border: none; border-radius: 12px; padding: 20px; width: 380px; max-width: calc(100vw - 40px); box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+        #dialogo-modifica { border: none; border-radius: 12px; padding: 20px; width: 480px; max-width: calc(100vw - 40px); max-height: 90vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+        #dialogo-modifica .sezione-ingredienti { border-top: 1px solid #eee; margin-top: 14px; padding-top: 10px; }
+        #tabella-piatti td.senza-ricetta { color: #d35400; }
         #dialogo-modifica::backdrop { background: rgba(0,0,0,0.4); }
         #dialogo-modifica .campi { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; }
         #dialogo-modifica .campi input[type=text], #dialogo-modifica .campi select, #dialogo-modifica .campi input[type=number] { width: 100%; box-sizing: border-box; }
@@ -72,7 +74,8 @@
             <div class="azioni-form">
                 <button class="btn-neutro" onclick="aggiungiRiga()">+ riga</button>
                 <button class="btn-ok" id="btn-salva" onclick="salvaTutti()">💾 Salva tutti</button>
-                <span class="conteggio">Si salvano tutte le righe insieme: se una è sbagliata non entra nessuna.</span>
+                <span class="conteggio">Si salvano tutte le righe insieme: se una è sbagliata non entra nessuna.
+                    Gli ingredienti si aggiungono poi con ✏️ Modifica.</span>
             </div>
         </div>
 
@@ -87,6 +90,11 @@
                     <option value="">Lavoro: tutti</option>
                     <option value="si">Solo per lavoro</option>
                     <option value="no">Non per lavoro</option>
+                </select>
+                <select id="filtro-ricetta" onchange="disegnaElenco()">
+                    <option value="">Ingredienti: tutti</option>
+                    <option value="senza">Senza ingredienti</option>
+                    <option value="con">Con ingredienti</option>
                 </select>
                 <button class="btn-neutro btn-piccolo" onclick="azzeraFiltri()">Azzera</button>
                 <span class="conteggio" id="conteggio"></span>
@@ -108,7 +116,12 @@
             <label for="mod-tempo">Minuti</label><input type="number" id="mod-tempo" min="0" step="5">
             <label for="mod-lavoro">Per lavoro</label><input type="checkbox" id="mod-lavoro">
         </div>
-        <p class="nota">Se il piatto compare in menu salvati, lì resta com'era: viene conservato come piatto "fuori archivio".</p>
+        <div class="sezione-ingredienti">
+            <label>Ingredienti <span style="font-weight:normal">(quantità per una persona)</span></label>
+            <div id="mod-ingredienti"></div>
+        </div>
+        <p class="nota">Se cambi nome o proteina, nei menu salvati il piatto resta com'era (con la sua ricetta di prima),
+            come piatto "fuori archivio". Le liste della spesa già salvate non cambiano.</p>
         <div class="errore" id="mod-errore"></div>
         <div class="bottoni">
             <button class="btn-neutro" onclick="chiudiModifica()">Annulla</button>
@@ -284,6 +297,7 @@
             { campo: "tipologia", testo: "Tipologia" },
             { campo: "tempo", testo: "Minuti" },
             { campo: "adatto_al_lavoro", testo: "Lavoro" },
+            { campo: "n_ingredienti", testo: "🧾 Ingr." },
         ];
 
         function preparaFiltri() {
@@ -301,6 +315,7 @@
                 document.getElementById(id).value = "*";
             }
             document.getElementById("filtro-lavoro").value = "";
+            document.getElementById("filtro-ricetta").value = "";
             disegnaElenco();
         }
 
@@ -327,7 +342,9 @@
             const stagione = document.getElementById("filtro-stagione").value;
             const tipologia = document.getElementById("filtro-tipologia").value;
             const lavoro = document.getElementById("filtro-lavoro").value;
-            return (!testo || p.nome.toLowerCase().includes(testo))
+            const ricetta = document.getElementById("filtro-ricetta").value;
+            return (!ricetta || (p.n_ingredienti > 0) === (ricetta === "con"))
+                && (!testo || p.nome.toLowerCase().includes(testo))
                 && (proteina === "*" || (p.proteina ?? "") === proteina)
                 && (stagione === "*" || p.stagione === stagione)
                 && (tipologia === "*" || p.tipologia === tipologia)
@@ -357,6 +374,9 @@
                     ${cella(p.tipologia, "Tipologia")}
                     ${cella(p.tempo, "Minuti")}
                     <td data-etichetta="Lavoro">${p.adatto_al_lavoro ? "✅" : "—"}</td>
+                    ${p.n_ingredienti
+                        ? `<td data-etichetta="Ingredienti" title="${escapeHtml(ricette[p.id].map(r => r.nome).join(", "))}">${p.n_ingredienti}</td>`
+                        : `<td class="senza-ricetta" data-etichetta="Ingredienti">da inserire</td>`}
                     <td><div class="azioni-riga">
                         <button class="btn-piccolo" onclick="apriModifica(${Number(p.id)})">✏️ Modifica</button>
                         <button class="btn-errore btn-piccolo" onclick="eliminaPiatto(${Number(p.id)})">Elimina</button>
@@ -365,13 +385,19 @@
             document.getElementById("conteggio").textContent = `${visibili.length} di ${tuttiPiatti.length} piatti`;
         }
 
+        // Ricette di tutti i piatti, {id: [righe]}: arrivano da un endpoint a
+        // parte perche' /menu/elenco-piatti e' la smoke test dei laboratori.
+        let ricette = {};
+
         async function caricaPiatti() {
-            const res = await fetch("/menu/elenco-piatti");
-            if (!res.ok) {
-                mostraMessaggio(await messaggioErrore(res), "errore");
+            const [resPiatti, resRicette] = await Promise.all([fetch("/menu/elenco-piatti"), fetch("/menu/ricette")]);
+            if (!resPiatti.ok || !resRicette.ok) {
+                mostraMessaggio(await messaggioErrore(resPiatti.ok ? resRicette : resPiatti), "errore");
                 return;
             }
-            tuttiPiatti = await res.json();
+            tuttiPiatti = await resPiatti.json();
+            ricette = await resRicette.json();
+            for (const p of tuttiPiatti) p.n_ingredienti = (ricette[p.id] || []).length;
             disegnaElenco();
         }
 
@@ -410,6 +436,7 @@
             document.getElementById("mod-tempo").value = piatto.tempo ?? "";
             document.getElementById("mod-lavoro").checked = Boolean(piatto.adatto_al_lavoro);
             document.getElementById("mod-errore").textContent = "";
+            disegnaEditorIngredienti(document.getElementById("mod-ingredienti"), ricette[id] || []);
             document.getElementById("dialogo-modifica").showModal();
         }
 
@@ -430,11 +457,15 @@
                 tempo: tempo === "" ? null : Number(tempo),
                 adatto_al_lavoro: document.getElementById("mod-lavoro").checked,
             };
-            const problema = controllaRiga(dati);
+            const { righe, elementi } = leggiEditorIngredienti(document.getElementById("mod-ingredienti"));
+            const problema = controllaRiga(dati) || problemaIngredienti(righe);
             if (problema) {
                 errore.textContent = problema;
                 return;
             }
+            // Si manda sempre la ricetta (anche vuota): il dialogo la mostra
+            // intera, quindi cio' che si vede e' cio' che si salva.
+            dati.ingredienti = righe;
 
             const res = await fetch(`/menu/modifica-piatto/${inModifica.id}`, {
                 method: "PUT",
@@ -443,19 +474,22 @@
             });
             if (!res.ok) {
                 // Il dialogo resta aperto: si corregge senza ricompilare tutto.
-                errore.textContent = await messaggioErrore(res);
+                const { messaggio, indici } = await erroriRicetta(res);
+                segnaRigheIngredienti(elementi, indici);
+                errore.textContent = messaggio;
                 return;
             }
             const esito = await res.json();
             chiudiModifica();
             mostraMessaggio("Piatto aggiornato." + notaStaccati(esito.pasti_staccati));
-            await caricaPiatti();
+            await Promise.all([caricaPiatti(), caricaCatalogo()]);
         }
 
         preparaFiltri();
         azzeraFiltri();
         aggiungiRiga();
         caricaPiatti();
+        caricaCatalogo();
     </script>
 </body>
 </html>

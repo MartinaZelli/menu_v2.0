@@ -135,9 +135,10 @@ function cardPerTipo(pasto, icona) {
     if (pasto.id === ID_SEGNAPOSTO) {
         // Scritto a mano, oppure staccato da un piatto poi modificato o
         // eliminato: in entrambi i casi non corrisponde all'archivio attuale.
+        const ricetta = pasto.ingredienti && pasto.ingredienti.length ? ` · 🧾 ${pasto.ingredienti.length}` : "";
         return {
             classi: `manuale ${classeProteina(pasto.proteina)}`,
-            html: schedaInterna(`${icona}${pasto.nome}`, `${proteina}📌 fuori archivio`),
+            html: schedaInterna(`${icona}${pasto.nome}`, `${proteina}📌 fuori archivio${ricetta}`),
         };
     }
     return {
@@ -174,6 +175,223 @@ function tabellaSettimana(dataInizio, cella) {
         `<tr><td class="momento">${m.toUpperCase()}</td>${giorni.map(g => cella(g, m)).join("")}</tr>`
     ).join("");
     return { testa, corpo };
+}
+
+// --- Ingredienti ---------------------------------------------------------------
+
+// Devono coincidere con l'enum Unita di src/enums.py.
+const UNITA = ["g", "ml", "pz"];
+
+// Catalogo degli ingredienti gia' esistenti, condiviso dagli editor della pagina.
+let catalogoIngredienti = [];
+
+function chiaveIngrediente(nome) {
+    // Stessa regola di chiave_ingrediente() in src/ingredienti.py.
+    return nome.trim().toLowerCase();
+}
+
+function voceDelCatalogo(nome) {
+    const chiave = chiaveIngrediente(nome);
+    return catalogoIngredienti.find(i => chiaveIngrediente(i.nome) === chiave) || null;
+}
+
+// Carica il catalogo e riempie la <datalist> comune: e' lei che, mentre si
+// scrive il nome, propone gli ingredienti esistenti filtrati per le lettere
+// digitate. Una sola datalist per pagina, usata da tutte le righe.
+async function caricaCatalogo() {
+    const res = await fetch("/menu/ingredienti");
+    if (!res.ok) return;
+    catalogoIngredienti = await res.json();
+    let lista = document.getElementById("catalogo-ingredienti");
+    if (!lista) {
+        lista = document.createElement("datalist");
+        lista.id = "catalogo-ingredienti";
+        document.body.appendChild(lista);
+    }
+    lista.innerHTML = catalogoIngredienti
+        .map(i => `<option value="${escapeHtml(i.nome)}">${escapeHtml(i.unita)}${i.dispensa ? " · dispensa" : ""}</option>`)
+        .join("");
+}
+
+// Quantita' leggibile: oltre i 1000 g si passa ai kg, oltre i 1000 ml ai litri.
+function formattaQuantita(quantita, unita) {
+    const numero = (valore) => valore.toLocaleString("it-IT", { maximumFractionDigits: 2 });
+    if (unita === "g" && quantita >= 1000) return `${numero(quantita / 1000)} kg`;
+    if (unita === "ml" && quantita >= 1000) return `${numero(quantita / 1000)} l`;
+    return `${numero(quantita)} ${unita}`;
+}
+
+// --- Editor degli ingredienti (righe) -------------------------------------------
+// Usato dal dialogo "Modifica" dell'archivio e dall'editor dei pasti del
+// generatore. Ogni riga: nome (con i suggerimenti del catalogo), quantita' per
+// persona, unita', dispensa. Se il nome e' gia' nel catalogo, unita' e
+// dispensa si compilano da sole e si bloccano: e' l'unita' unica a permettere
+// di sommare. Se non c'e', la riga diventa "nuovo ingrediente" e si scelgono.
+
+function disegnaEditorIngredienti(contenitore, righe = []) {
+    contenitore.innerHTML = `
+        <div class="righe-ingredienti"></div>
+        <button type="button" class="btn-neutro btn-piccolo" data-azione="aggiungi">+ ingrediente</button>`;
+    contenitore.querySelector("[data-azione=aggiungi]").onclick = () => aggiungiRigaIngrediente(contenitore);
+    for (const riga of righe) aggiungiRigaIngrediente(contenitore, riga);
+    if (!righe.length) aggiungiRigaIngrediente(contenitore);
+}
+
+function aggiungiRigaIngrediente(contenitore, valori = null) {
+    const riga = document.createElement("div");
+    riga.className = "riga-ingrediente";
+    riga.innerHTML = `
+        <input type="text" data-campo="nome" list="catalogo-ingredienti" placeholder="Ingrediente" autocomplete="off">
+        <input type="number" data-campo="quantita" min="0" step="any" placeholder="q.tà" title="Quantità per una persona">
+        <select data-campo="unita">${UNITA.map(u => `<option value="${u}">${u}</option>`).join("")}</select>
+        <label class="spunta" title="Sale, olio, spezie: in lista senza quantità"><input type="checkbox" data-campo="dispensa"> dispensa</label>
+        <button type="button" class="btn-errore btn-piccolo" title="Togli">✕</button>
+        <div class="stato-ingrediente"></div>`;
+    riga.querySelector("button").onclick = () => riga.remove();
+    const nome = riga.querySelector("[data-campo=nome]");
+    nome.addEventListener("input", () => aggiornaRigaIngrediente(riga));
+    if (valori) {
+        nome.value = valori.nome;
+        riga.querySelector("[data-campo=quantita]").value = valori.quantita ?? "";
+        riga.querySelector("[data-campo=unita]").value = valori.unita;
+        riga.querySelector("[data-campo=dispensa]").checked = Boolean(valori.dispensa);
+    }
+    contenitore.querySelector(".righe-ingredienti").appendChild(riga);
+    aggiornaRigaIngrediente(riga);
+    if (!valori) nome.focus();
+}
+
+function aggiornaRigaIngrediente(riga) {
+    const nome = riga.querySelector("[data-campo=nome]").value;
+    const unita = riga.querySelector("[data-campo=unita]");
+    const dispensa = riga.querySelector("[data-campo=dispensa]");
+    const stato = riga.querySelector(".stato-ingrediente");
+    const voce = nome.trim() ? voceDelCatalogo(nome) : null;
+    riga.classList.remove("in-errore");
+    unita.disabled = Boolean(voce);
+    dispensa.disabled = Boolean(voce);
+    if (voce) {
+        unita.value = voce.unita;
+        dispensa.checked = voce.dispensa;
+        stato.textContent = "✓ dal catalogo";
+        stato.className = "stato-ingrediente esistente";
+    } else {
+        stato.textContent = nome.trim() ? "✨ nuovo ingrediente: scegli l'unità" : "";
+        stato.className = "stato-ingrediente nuovo";
+    }
+}
+
+// Legge le righe compilate (quelle senza nome si ignorano). Restituisce le
+// righe da inviare e gli elementi DOM corrispondenti, per riportarci sopra
+// gli errori del server, che usa gli indici delle righe inviate.
+function leggiEditorIngredienti(contenitore) {
+    const elementi = [...contenitore.querySelectorAll(".riga-ingrediente")]
+        .filter(r => r.querySelector("[data-campo=nome]").value.trim());
+    const righe = elementi.map(r => {
+        const quantita = r.querySelector("[data-campo=quantita]").value;
+        return {
+            nome: r.querySelector("[data-campo=nome]").value.trim(),
+            quantita: quantita === "" ? null : Number(quantita),
+            unita: r.querySelector("[data-campo=unita]").value,
+            dispensa: r.querySelector("[data-campo=dispensa]").checked,
+        };
+    });
+    return { righe, elementi };
+}
+
+// Controllo immediato nel browser; il server lo ripete comunque.
+function problemaIngredienti(righe) {
+    const visti = new Set();
+    for (const riga of righe) {
+        const chiave = chiaveIngrediente(riga.nome);
+        if (visti.has(chiave)) return `"${riga.nome}" compare due volte`;
+        visti.add(chiave);
+        if (!riga.dispensa && !(riga.quantita > 0)) return `manca la quantità di "${riga.nome}"`;
+    }
+    return null;
+}
+
+function segnaRigheIngredienti(elementi, indici) {
+    for (const i of indici) if (elementi[i]) elementi[i].classList.add("in-errore");
+}
+
+// Dagli errori del server, gli indici delle righe di ricetta sbagliate:
+// 409 -> detail.ingredienti; 422 -> loc [..., "ingredienti", indice, ...].
+async function erroriRicetta(risposta) {
+    const corpo = await risposta.json().catch(() => ({}));
+    if (corpo.detail && Array.isArray(corpo.detail.ingredienti)) {
+        return { messaggio: corpo.detail.messaggio, indici: corpo.detail.ingredienti };
+    }
+    if (Array.isArray(corpo.detail)) {
+        const indici = [];
+        for (const errore of corpo.detail) {
+            const posizione = errore.loc.indexOf("ingredienti");
+            if (posizione !== -1 && Number.isInteger(errore.loc[posizione + 1])) indici.push(errore.loc[posizione + 1]);
+        }
+        return { messaggio: corpo.detail.map(e => e.msg.replace(/^Value error, /, "")).join("; "), indici };
+    }
+    if (corpo.detail && corpo.detail.messaggio) return { messaggio: corpo.detail.messaggio, indici: [] };
+    return { messaggio: typeof corpo.detail === "string" ? corpo.detail : `Errore ${risposta.status}`, indici: [] };
+}
+
+// --- Lista della spesa -----------------------------------------------------------
+
+function testoListaSpesa(lista) {
+    const righe = [`Lista della spesa - settimana dal ${descriviData(dataDaIso(lista.data_inizio))}`, ""];
+    for (const v of lista.comprare) righe.push(`- ${v.nome}: ${formattaQuantita(v.quantita, v.unita)}`);
+    if (lista.dispensa.length) righe.push("", `Controlla in dispensa: ${lista.dispensa.join(", ")}`);
+    if (lista.senza_ingredienti.length) {
+        righe.push("", "Senza ingredienti (da aggiungere a mano):");
+        for (const v of lista.senza_ingredienti) righe.push(`- ${v.nome} (${v.porzioni} porzioni)`);
+    }
+    return righe.join("\n");
+}
+
+function sezioneLista(titolo, voci) {
+    if (!voci.length) return "";
+    return `<h4>${titolo}</h4><ul>${voci.join("")}</ul>`;
+}
+
+// <dialog> creato una volta e riusato: il generatore e lo storico lo aprono
+// allo stesso modo. Ogni testo dal database passa da escapeHtml().
+function mostraListaSpesa(lista) {
+    let dialogo = document.getElementById("dialogo-lista");
+    if (!dialogo) {
+        dialogo = document.createElement("dialog");
+        dialogo.id = "dialogo-lista";
+        document.body.appendChild(dialogo);
+    }
+    const creata = new Date(lista.creata_il).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" });
+    const comprare = lista.comprare.map(v =>
+        `<li><span>${escapeHtml(v.nome)}</span><strong>${escapeHtml(formattaQuantita(v.quantita, v.unita))}</strong></li>`);
+    const dispensa = lista.dispensa.map(n => `<li><span>${escapeHtml(n)}</span></li>`);
+    const senza = lista.senza_ingredienti.map(v =>
+        `<li><span>${escapeHtml(v.nome)}</span><span>${Number(v.porzioni)} porzioni</span></li>`);
+    const vuota = !comprare.length && !dispensa.length && !senza.length;
+
+    dialogo.innerHTML = `
+        <h3>🛒 Lista della spesa</h3>
+        <p class="sottotitolo">Settimana dal ${escapeHtml(descriviData(dataDaIso(lista.data_inizio)))} · creata il ${escapeHtml(creata)}</p>
+        ${vuota ? `<p>La lista è vuota: nessun pasto ha persone a tavola.</p>` : ""}
+        ${sezioneLista("Da comprare", comprare)}
+        ${sezioneLista("Controlla in dispensa", dispensa)}
+        ${sezioneLista("Pasti senza ingredienti (da aggiungere a mano)", senza)}
+        <div class="bottoni">
+            <button class="btn-neutro" data-azione="copia">📋 Copia</button>
+            <button data-azione="chiudi">Chiudi</button>
+        </div>`;
+    dialogo.querySelector("[data-azione=chiudi]").onclick = () => dialogo.close();
+    dialogo.querySelector("[data-azione=copia]").onclick = async () => {
+        try {
+            await navigator.clipboard.writeText(testoListaSpesa(lista));
+            mostraMessaggio("Lista copiata negli appunti.");
+        } catch (errore) {
+            // Gli appunti richiedono HTTPS (o localhost) e il permesso del browser.
+            console.error(errore);
+            mostraMessaggio("Il browser non permette di copiare: seleziona il testo a mano.", "errore");
+        }
+    };
+    dialogo.showModal();
 }
 
 // --- Interfaccia -------------------------------------------------------------

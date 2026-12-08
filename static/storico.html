@@ -28,6 +28,7 @@
             .testata .azioni > *, .copia button { flex: 1; text-align: center; }
         }
         .vuoto-grande { color: #7f8c8d; text-align: center; padding: 40px; }
+        .per-persone { font-size: 0.7em; font-weight: normal; color: #7f8c8d; }
     </style>
 </head>
 <body>
@@ -91,7 +92,8 @@
 
         // Tabella in sola lettura: per modificare si apre nel generatore,
         // che ha gia' blocchi, editor e salvataggio.
-        function cellaSolaLettura(tabella) {
+        function cellaSolaLettura(tabella, persone, presenze) {
+            const eccezioni = Object.fromEntries(presenze.map(p => [`${p.giorno}_${p.momento}`, p.persone]));
             const haContorni = GIORNI_KEY.some(g => MOMENTI.some(m => tabella[g][m].some(p => ruoloDi(p) === "contorno")));
             return (giorno, momento) => {
                 const pasti = tabella[giorno][momento];
@@ -105,7 +107,12 @@
                 // tenere allineate le righe; non nei menu salvati prima dei contorni.
                 const vuoto = pietanza && haContorni ? `<div class="segnaposto-contorno nessuno">senza contorno</div>` : "";
                 const parteContorno = contorno ? scheda(contorno, "contorno") : vuoto;
-                return `<td><div class="pasto">${scheda(pietanza, "pietanza")}${parteContorno}</div></td>`;
+                // Solo i pasti con un numero di persone diverso dalla settimana.
+                const aTavola = eccezioni[`${giorno}_${momento}`];
+                const notaPersone = aTavola === undefined || aTavola === persone ? ""
+                    : `<div class="riga-persone diverso">👤 ${Number(aTavola)}</div>`;
+                const classe = aTavola === 0 ? "a-tavola-nessuno" : "";
+                return `<td><div class="pasto ${classe}">${scheda(pietanza, "pietanza")}${parteContorno}</div>${notaPersone}</td>`;
             };
         }
 
@@ -113,12 +120,15 @@
             settimanaAperta = settimana;
             const inizio = dataDaIso(settimana.data_inizio_settimana);
             const dataIso = encodeURIComponent(settimana.data_inizio_settimana);
-            const { testa, corpo } = tabellaSettimana(inizio, cellaSolaLettura(settimana.tabella));
+            const { testa, corpo } = tabellaSettimana(
+                inizio, cellaSolaLettura(settimana.tabella, settimana.persone, settimana.presenze));
 
             document.getElementById("dettaglio").innerHTML = `
                 <div class="testata">
-                    <h2>Menu dal ${escapeHtml(descriviData(inizio))}</h2>
+                    <h2>Menu dal ${escapeHtml(descriviData(inizio))}
+                        <span class="per-persone">· 👤 ${Number(settimana.persone)}</span></h2>
                     <div class="azioni">
+                        <button class="btn-ok" onclick="apriListaSpesa()">🛒 Lista della spesa</button>
                         <a class="bottone" href="index.html?settimana=${dataIso}">✏️ Modifica</a>
                         <button class="btn-errore" onclick="eliminaSettimana()">🗑️ Elimina</button>
                     </div>
@@ -144,6 +154,23 @@
             if (!destinazione || !selezionata) return;
             const parametri = new URLSearchParams({ settimana: selezionata, data: destinazione });
             location.href = `index.html?${parametri}`;
+        }
+
+        // La lista salvata con il menu. Le settimane salvate prima della 1.2.0
+        // non ne hanno una: la si crea ora dal menu salvato, una volta sola.
+        async function apriListaSpesa() {
+            if (!selezionata) return;
+            const indirizzo = `/menu/settimane/${encodeURIComponent(selezionata)}/lista-spesa`;
+            let res = await fetch(indirizzo);
+            if (res.status === 404) {
+                res = await fetch(indirizzo, { method: "POST" });
+                if (res.ok) mostraMessaggio("Questo menu non aveva ancora una lista: creata ora.");
+            }
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return;
+            }
+            mostraListaSpesa(await res.json());
         }
 
         async function eliminaSettimana() {
