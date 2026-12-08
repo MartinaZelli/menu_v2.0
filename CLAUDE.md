@@ -114,11 +114,15 @@ dall'ambiente o da un default, con la password mascherata.
 
 **Due livelli di modelli, da tenere allineati a mano:**
 - ORM in [src/database.py](src/database.py): `PiattoDB`, `MacroDB`,
-  `SettimanaDB`, `PastoSalvatoDB`
+  `SettimanaDB`, `PastoSalvatoDB`, `IngredienteDB`, `IngredientePiattoDB`,
+  `IngredientePastoDB`, `ListaSpesaDB`, `VoceListaDB`
 - Pydantic in [src/piatto.py](src/piatto.py) (`PiattoBase` → `Piatto` con id,
-  `PiattoNelMenu` = `Piatto` + `ruolo`, `PiattoCreate` senza id, con nome non
-  vuoto e tempo ≥ 0), [src/richiesta_menu.py](src/richiesta_menu.py),
-  [src/risposta_menu.py](src/risposta_menu.py)
+  `PiattoNelMenu` = `Piatto` + `ruolo` + `ingredienti` dei pasti a mano,
+  `PiattoCreate` senza id, con nome non vuoto, tempo ≥ 0 e `ingredienti`
+  facoltativi), [src/ingredienti.py](src/ingredienti.py) (`RigaIngrediente`,
+  `Ricetta`, `ListaSpesa`), [src/richiesta_menu.py](src/richiesta_menu.py),
+  [src/risposta_menu.py](src/risposta_menu.py) (`Risposta` con `persone` e
+  `presenze`)
 
 ⚠️ **Aggiungere una colonna a un modello ORM è la modifica più pericolosa del
 repo.** `Base.metadata.create_all()` non esegue `ALTER TABLE` e i due lab hanno
@@ -134,11 +138,12 @@ resterebbe verde perché controlla un file statico. Serve una migrazione esplici
   [src/migrations/versions/](src/migrations/versions/). La `0001` crea solo le
   tabelle mancanti, la `0002` inserisce solo i piatti mancanti per
   `(nome, proteina)`, la `0003` e la `0004` aggiungono
-  `pasti_salvati.proteina_manuale` e `pasti_salvati.ruolo` solo se mancano:
+  `pasti_salvati.proteina_manuale` e `pasti_salvati.ruolo` solo se mancano,
+  la `0005` crea ingredienti, ricette e lista e le colonne `persone`:
   **adottano** anche un database creato da `popola_db.py`.
 
 ⚠️ `popola_db.py` non aggiunge colonne a un database esistente: i lab che
-aggiornano l'immagine devono applicare la `0003`/`0004` (vedi `NOTE_LAB.md`,
+aggiornano l'immagine devono applicare la `0003`/`0004`/`0005` (vedi `NOTE_LAB.md`,
 punto 8).
 
 Ogni modifica a un modello ORM richiede una **nuova revisione** in
@@ -195,15 +200,33 @@ alcun errore in avvio.
 
 **Persistenza:** salvare una settimana già presente **cancella e riscrive** i
 suoi `pasti_salvati` (upsert per `data_inizio`). Una riga per piatto, con
-`ruolo` (NULL = pietanza: righe scritte prima della 0004). L'elenco dello
-storico conta gli **slot** distinti, non le righe.
+`ruolo` (NULL = pietanza: righe scritte prima della 0004) e `persone` (NULL =
+come la settimana). Salvare **rigenera la lista della spesa** nello stesso
+commit. L'elenco dello storico conta gli **slot** distinti, non le righe.
 
 **Distacco:** prima di modificare o eliminare un piatto,
 `_stacca_dai_menu_salvati()` converte i pasti che lo usano in copie fuori
 archivio (`piatto_id=NULL`, nome e proteina copiati). Lo storico resta com'era
 e la foreign key `pasti_salvati.piatto_id` (senza `ON DELETE`) non scatta:
 eliminare un piatto usato **non** risponde più 409. Una modifica che non
-cambia nessun campo non stacca nulla.
+cambia nessun campo non stacca nulla. Il distacco **copia anche la ricetta**
+in `pasto_ingredienti` (prima di sostituire quella del piatto); cambiare solo
+la ricetta non stacca.
+
+**Ricette e lista della spesa:** catalogo unico `ingredienti` (una sola unità
+fra `g`/`ml`/`pz`, flag dispensa); quantità **per una persona**. La logica sta
+in [src/ricette.py](src/ricette.py) (catalogo, scrittura e lettura delle
+ricette, nessun commit: scrive nella transazione di chi chiama) e in
+[src/lista_spesa.py](src/lista_spesa.py): `componi_lista()` è **pura** (somma
+per nome normalizzato + unità, × persone del pasto, dispensa senza quantità,
+piatti senza ricetta come voci uniche) e va testata senza database. La lista
+salvata è una **fotografia** (testo e numeri copiati): leggerla non ricalcola.
+Nessuna `relationship` dal genitore verso le righe di ricetta: con una
+relationship caricata l'ORM, al delete del genitore, metterebbe a NULL la
+foreign key invece di lasciar lavorare l'`ON DELETE CASCADE`, su cui conta
+`popola_db.py`. `GIORNI`, `MOMENTI`, `ID_SEGNAPOSTO` stanno in
+[src/costanti.py](src/costanti.py) per evitare un import circolare
+service ↔ lista_spesa.
 
 ## Vincoli operativi
 

@@ -28,21 +28,25 @@ staticamente dalla stessa applicazione. Nessun build step per il frontend.
 │   ├── __init__.py
 │   ├── attesa_db.py         # attesa del database, condivisa popola_db/migrazioni
 │   ├── config.py            # configurazione del DB, condivisa app/popola_db
+│   ├── costanti.py          # GIORNI, MOMENTI, ID_SEGNAPOSTO, PERSONE_DEFAULT
 │   ├── migrazioni.py        # python3 -m src.migrazioni: applica le migrazioni Alembic
 │   ├── migrations/          # ambiente Alembic e revisioni (schema + dati iniziali)
 │   ├── database.py          # modelli ORM SQLAlchemy + get_db() + init_db()
 │   ├── enums.py             # Proteina, Stagione, Tipologia, Ruolo, Giorni_settimana
 │   ├── health.py            # sonde /health/live e /health/ready
+│   ├── ingredienti.py       # RigaIngrediente, Ricetta, ListaSpesa (Pydantic)
+│   ├── lista_spesa.py       # componi_lista() (pura), salvataggio e lettura della lista
 │   ├── piatto.py            # Piatto, PiattoNelMenu (+ ruolo), PiattoCreate
 │   ├── piatto_manuale.py    # modello Pydantic PiattoManuale (pasto bloccato)
 │   ├── richiesta_menu.py    # modello Pydantic Richiesta (body di POST /menu)
+│   ├── ricette.py           # catalogo degli ingredienti, ricette di piatti e pasti
 │   ├── risposta_menu.py     # modelli Pydantic Pasti / Pasti_settimana / Risposta
 │   ├── router.py            # endpoint FastAPI
 │   ├── service.py           # generazione, contorni, storico, piatti
 │   └── statici.py           # StaticFiles con Cache-Control: no-cache
 ├── tests/                   # pytest su SQLite in memoria
 └── static/
-    ├── comune.js            # codice condiviso: escape, date locali, schede, navigazione
+    ├── comune.js            # codice condiviso: escape, date, schede, editor ingredienti, lista
     ├── comune.css           # stile condiviso, compresa la vista smartphone
     ├── index.html           # generatore di menù
     ├── piatti.html          # gestione anagrafica piatti
@@ -223,14 +227,55 @@ due volte la stessa settimana non duplica i record, ma sovrascrive il contenuto
 precedente (il frontend chiede conferma se la data appartiene a un altro menù).
 Ogni riga salva anche il `ruolo` (pietanza o contorno).
 
+Insieme al menù si salvano le **persone** (della settimana e dei singoli pasti
+diversi) e le ricette dei pasti scritti a mano, e si **rigenera la lista della
+spesa** della settimana: tutto nello stesso commit, quindi menù e lista non
+possono divergere.
+
 ### Modifica ed eliminazione dei piatti: il "distacco"
 
 Un menù salvato è un documento storico: deve mostrare i piatti com'erano.
 Prima di modificare o eliminare un piatto, `_stacca_dai_menu_salvati()` trasforma
 i pasti che lo usano in copie fuori archivio (`piatto_id = NULL`, nome e
-proteina copiati in `nome_manuale` e `proteina_manuale`). Per questo eliminare
-un piatto usato in un menù **non dà più 409**: la foreign key non scatta, perché
-nessuna riga lo referenzia più.
+proteina copiati in `nome_manuale` e `proteina_manuale`) e copia la sua
+**ricetta** in `pasto_ingredienti`. Per questo eliminare un piatto usato in un
+menù **non dà più 409**: la foreign key non scatta, perché nessuna riga lo
+referenzia più. Cambiare **solo** la ricetta non stacca nulla: di solito è una
+correzione.
+
+## Ingredienti e lista della spesa
+
+Ogni piatto può avere una **ricetta**: righe ingrediente + quantità **per una
+persona**. Gli ingredienti stanno in un **catalogo unico** (`ingredienti`), con
+una sola unità ciascuno (`g`, `ml` o `pz`) e un flag **dispensa** (sale, olio,
+spezie). L'unità unica è ciò che permette di sommare: un ingrediente già in
+catalogo scritto con un'altra unità dà **409**.
+
+La lista si calcola in `componi_lista()` (`src/lista_spesa.py`), una funzione
+pura:
+
+1. ogni piatto di ogni pasto conta per le **persone di quel pasto** (quelle
+   della settimana, o l'eccezione del singolo pasto; 0 = nessuno, il pasto non
+   entra);
+2. le quantità si sommano per **(nome normalizzato, unità)**: "Pasta" compare
+   una volta sola con il totale; lo stesso nome con due unità resta in due righe;
+3. gli ingredienti di dispensa compaiono una volta, **senza quantità**;
+4. i piatti **senza ricetta** (pasti scritti a mano senza ingredienti,
+   segnaposto "Manca …", piatti d'archivio non ancora compilati) diventano
+   **voci uniche** con le porzioni sommate.
+
+Gli avanzi non hanno casi speciali: un piatto in due pasti conta le porzioni di
+entrambi.
+
+La lista è **salvata** (`liste_spesa` + `voci_lista_spesa`) ed è una
+**fotografia**: nomi e numeri copiati, nessun riferimento ai piatti. Correggere
+una ricetta dopo non la cambia; risalvare il menù la rigenera. Le settimane
+salvate prima della 1.2.0 non ne hanno una: la si crea con
+`POST /menu/settimane/{data}/lista-spesa` (lo storico lo fa al primo clic) e le
+loro persone valgono `PERSONE_DEFAULT` (2).
+
+Un pasto scritto a mano può avere la sua ricetta (salvata con il menù in
+`pasto_ingredienti`) e, con una spunta, diventare un piatto dell'archivio.
 
 ---
 
@@ -241,14 +286,18 @@ Tutti gli endpoint sono sotto il prefisso `/menu`.
 | Metodo | Percorso | Descrizione |
 |---|---|---|
 | `POST` | `/menu` | genera un menù dai vincoli passati nel body (`Richiesta`) |
-| `POST` | `/menu/salva` | salva il menù generato nello storico (upsert per data) |
+| `POST` | `/menu/salva` | salva il menù (con persone e ricette dei pasti a mano) e rigenera la sua lista della spesa; upsert per data, 409 se una ricetta non si accorda con il catalogo |
 | `GET` | `/menu/settimane` | menù salvati, dal più recente, con il numero di pasti |
 | `GET` | `/menu/settimane/{data}` | un menù salvato, nella stessa forma di `POST /menu` (404 se non c'è) |
-| `DELETE` | `/menu/settimane/{data}` | elimina un menù salvato (404 se non c'è) |
+| `DELETE` | `/menu/settimane/{data}` | elimina un menù salvato e la sua lista (404 se non c'è) |
+| `GET` | `/menu/settimane/{data}/lista-spesa` | la lista salvata, senza ricalcoli (404 se non c'è) |
+| `POST` | `/menu/settimane/{data}/lista-spesa` | crea (o ricrea) la lista dal menù salvato (404 se il menù non c'è) |
+| `GET` | `/menu/ingredienti` | catalogo degli ingredienti |
+| `GET` | `/menu/ricette` | ricette di tutti i piatti, `{id: [righe]}` |
 | `GET` | `/menu/elenco-piatti` | elenco completo dei piatti |
 | `POST` | `/menu/aggiungi-piatto` | inserisce un piatto in anagrafica |
-| `POST` | `/menu/aggiungi-piatti` | inserisce da 1 a 100 piatti in una transazione: 422 per riga non valida, 409 con gli indici dei duplicati `(nome, proteina)` |
-| `PUT` | `/menu/modifica-piatto/{id}` | modifica un piatto; i menù salvati tengono la versione precedente (404, 409 se duplicato) |
+| `POST` | `/menu/aggiungi-piatti` | inserisce da 1 a 100 piatti (con ricetta facoltativa) in una transazione e restituisce gli `ids`: 422 per riga non valida, 409 con gli indici dei duplicati `(nome, proteina)` o degli ingredienti in conflitto |
+| `PUT` | `/menu/modifica-piatto/{id}` | modifica un piatto e, se c'è il campo `ingredienti`, la sua ricetta; i menù salvati tengono la versione precedente (404, 409) |
 | `DELETE` | `/menu/elimina-piatto/{id}` | rimuove un piatto, staccandolo dai menù salvati (404 se non esiste) |
 
 Fuori dal prefisso, per le sonde di Kubernetes:
@@ -366,7 +415,7 @@ WARN[0000] The "HOST_IP" variable is not set. Defaulting to a blank string.
 
 ## Schema del database
 
-Quattro tabelle, create da `Base.metadata.create_all()` dentro `popola_db.py`
+Nove tabelle, create da `Base.metadata.create_all()` dentro `popola_db.py`
 oppure dalle migrazioni Alembic:
 
 | Tabella | Contenuto |
@@ -374,7 +423,16 @@ oppure dalle migrazioni Alembic:
 | `piatti` | anagrafica dei piatti (166 record dal dataset) |
 | `macro` | frequenze settimanali desiderate per proteina (6 record) |
 | `settimane` | una riga per settimana salvata, chiave `data_inizio` (unique) |
-| `pasti_salvati` | i singoli piatti dei pasti, con FK verso `settimane` e `piatti`; `ruolo` (pietanza/contorno) e, per i pasti fuori archivio, `nome_manuale` e `proteina_manuale` |
+| `pasti_salvati` | i singoli piatti dei pasti, con FK verso `settimane` e `piatti`; `ruolo` (pietanza/contorno), `persone` se diverse dalla settimana e, per i pasti fuori archivio, `nome_manuale` e `proteina_manuale` |
+| `ingredienti` | catalogo: nome (unique), unità (`g`/`ml`/`pz`), dispensa |
+| `piatto_ingredienti` | ricette dei piatti d'archivio (quantità per una persona) |
+| `pasto_ingredienti` | ricette dei pasti salvati fuori archivio |
+| `liste_spesa` / `voci_lista_spesa` | la lista salvata di una settimana (una per settimana) |
+
+`settimane` ha anche `persone` (NULL = settimana salvata prima della 1.2.0).
+Le foreign key verso piatto, pasto e lista hanno **ON DELETE CASCADE**:
+`popola_db.py` cancella piatti e pasti salvati senza conoscere le ricette, e
+senza CASCADE quelle DELETE fallirebbero.
 
 Le frequenze in `macro`, definite in `popola_db.py`, sommano a 18 su 14 slot
 settimanali: il pool viene troncato ai posti disponibili, quindi non tutte le
@@ -507,6 +565,8 @@ Le migrazioni in `src/migrations/versions/` invece:
 - `0003` aggiunge `pasti_salvati.proteina_manuale` e `0004`
   `pasti_salvati.ruolo`: colonne NULLABLE, compatibili con la versione
   precedente, aggiunte solo se mancano;
+- `0005` crea le tabelle di ingredienti, ricette e lista della spesa e le
+  colonne `persone`: anche lei solo ciò che manca;
 - Alembic registra in `alembic_version` cosa è già applicato: rieseguirle
   (a ogni riavvio del pod) non fa nulla.
 
@@ -711,6 +771,8 @@ finisce fra gli obsoleti.
 - [x] Stagioni a scelta multipla, settimana da qualunque giorno
 - [x] Contorni nel menù, separati dalla pietanza e abbinati a coppie
 - [x] Vista smartphone
+- [x] Ricette (ingredienti per persona), persone per settimana e per pasto,
+  lista della spesa salvata
 
 ## Da fare
 
@@ -719,6 +781,10 @@ finisce fra gli obsoleti.
 - [ ] Restringere CORS
 - [ ] Autenticazione nell'applicazione (nel cluster homelab c'è il `basicAuth` di Traefik)
 - [ ] Stagione dei contorni nel dataset (oggi tutti `generico`, quindi la ignorano)
+- [ ] Ricette dei 166 piatti del dataset (oggi vuote: si compilano dall'archivio)
+- [ ] Lista della spesa: spuntare le voci, aggiungere voci libere, confezioni, reparti
+- [ ] Pagina per rinominare o unire ingredienti del catalogo (oggi un errore di
+  battitura crea un ingrediente nuovo)
 - [ ] Sostituire il sentinella `id=999` con un flag esplicito
 - [ ] Preservare i piatti aggiunti dall'interfaccia fra un popolamento e l'altro
   (risolto nel cluster con le migrazioni; `popola_db.py` li cancella ancora)
@@ -732,8 +798,9 @@ Da fare **a mano**, nei rispettivi repo — la traccia completa è in `NOTE_LAB.
 
 - [ ] Kubernetes: `readinessProbe` e `livenessProbe` in `20-web-deployment.yaml`
 - [ ] Ansible: `LB_CHECK_PATH` da `/piatti.html` a `/health/ready`
-- [ ] Prima di aggiornare l'immagine: le colonne `proteina_manuale` e `ruolo`
-  (migrazioni 0003/0004), che `popola_db.py` non aggiunge a un database esistente
+- [ ] Prima di aggiornare l'immagine: le colonne `proteina_manuale`, `ruolo` e
+  `persone` (migrazioni 0003/0004/0005), che `popola_db.py` non aggiunge a un
+  database esistente
 - [ ] Attenzione: senza `imagePullPolicy` i nodi tengono `:v2` in cache, e il
   ruolo Ansible gira con `build: policy` — in entrambi i casi il codice nuovo
   può non arrivare mai, senza alcun errore
