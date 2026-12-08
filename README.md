@@ -429,7 +429,7 @@ oppure dalle migrazioni Alembic:
 
 | Tabella | Contenuto |
 |---|---|
-| `piatti` | anagrafica dei piatti (166 record dal dataset) |
+| `piatti` | anagrafica dei piatti (173 record dal dataset) |
 | `macro` | frequenze settimanali desiderate per proteina (6 record) |
 | `settimane` | una riga per settimana salvata, chiave `data_inizio` (unique) |
 | `pasti_salvati` | i singoli piatti dei pasti, con FK verso `settimane` e `piatti`; `ruolo` (pietanza/contorno), `persone` se diverse dalla settimana e, per i pasti fuori archivio, `nome_manuale` e `proteina_manuale` |
@@ -576,6 +576,13 @@ Le migrazioni in `src/migrations/versions/` invece:
   precedente, aggiunte solo se mancano;
 - `0005` crea le tabelle di ingredienti, ricette e lista della spesa e le
   colonne `persone`: anche lei solo ciò che manca;
+- `0006` (solo dati) rinomina la "Vellutata con formaggio" in "Vellutata di
+  zucca con formaggio", sposta la "Torta salata ricotta e spinaci" da legumi a
+  latticini, aggiunge 7 vellutate e inserisce catalogo e ricette **solo per i
+  piatti che non ne hanno ancora una**: una ricetta scritta dall'utente non
+  viene sovrascritta. Le ricette vengono dalla bozza in
+  [bozze_ricette/ricette.py](bozze_ricette/ricette.py), che controlla le
+  calorie di ogni piatto (`./.venv/bin/python bozze_ricette/ricette.py`);
 - Alembic registra in `alembic_version` cosa è già applicato: rieseguirle
   (a ogni riavvio del pod) non fa nulla.
 
@@ -749,8 +756,8 @@ il menù si riempie di segnaposto «Manca …».
 
 ### Il sentinella `id=999` non è a prova di crescita
 
-`popola_db` inserisce i piatti con id **espliciti** 1-166, quindi
-l'`AUTO_INCREMENT` riparte da 167. Servirebbero 833 piatti aggiunti
+`popola_db` inserisce i piatti con id **espliciti** 1-173, quindi
+l'`AUTO_INCREMENT` riparte da 174. Servirebbero 826 piatti aggiunti
 dall'interfaccia perché uno reale ottenga l'id 999 e venga scambiato per un
 segnaposto. Improbabile, ma la soluzione pulita (un flag booleano) costa poco.
 
@@ -790,7 +797,7 @@ finisce fra gli obsoleti.
 - [ ] Restringere CORS
 - [ ] Autenticazione nell'applicazione (nel cluster homelab c'è il `basicAuth` di Traefik)
 - [ ] Stagione dei contorni nel dataset (oggi tutti `generico`, quindi la ignorano)
-- [ ] Ricette dei 166 piatti del dataset (oggi vuote: si compilano dall'archivio)
+- [x] Ricette dei piatti del dataset (migrazione `0006`; `popola_db.py` non le inserisce)
 - [ ] Lista della spesa: spuntare le voci, aggiungere voci libere, confezioni, reparti
 - [ ] Sostituire il sentinella `id=999` con un flag esplicito
 - [ ] Preservare i piatti aggiunti dall'interfaccia fra un popolamento e l'altro

@@ -139,8 +139,19 @@ resterebbe verde perché controlla un file statico. Serve una migrazione esplici
   tabelle mancanti, la `0002` inserisce solo i piatti mancanti per
   `(nome, proteina)`, la `0003` e la `0004` aggiungono
   `pasti_salvati.proteina_manuale` e `pasti_salvati.ruolo` solo se mancano,
-  la `0005` crea ingredienti, ricette e lista e le colonne `persone`:
-  **adottano** anche un database creato da `popola_db.py`.
+  la `0005` crea ingredienti, ricette e lista e le colonne `persone`,
+  la `0006` (solo dati) corregge due piatti, ne aggiunge 7 e inserisce le
+  ricette dei piatti che non ne hanno una: **adottano** anche un database
+  creato da `popola_db.py`.
+
+**Ricette del dataset:** la fonte e' [bozze_ricette/ricette.py](bozze_ricette/ricette.py),
+un foglio di lavoro (non entra nell'immagine) con le kcal di ogni ingrediente
+e un tetto calorico per proteina: eseguito, dice per ogni piatto se la parte
+proteica lo supera. La `0006` ne contiene una **copia congelata**: cambiare la
+bozza dopo il rilascio richiede una revisione nuova. Quantita' per una persona
+(media delle porzioni dei due utenti); regole: prima le calorie (il tetto e'
+un massimo), poi piu' proteine che grassi, poi ingredienti poco lavorati.
+`popola_db.py` le ricette **non** le inserisce.
 
 ⚠️ `popola_db.py` non aggiunge colonne a un database esistente: i lab che
 aggiornano l'immagine devono applicare la `0003`/`0004`/`0005` (vedi `NOTE_LAB.md`,
