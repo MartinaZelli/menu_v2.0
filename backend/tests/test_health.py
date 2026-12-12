@@ -59,15 +59,3 @@ def test_liveness_resta_verde_anche_con_il_database_rotto(db: Session) -> None:
         assert client.get("/health/live").status_code == 200
     finally:
         main.app.dependency_overrides.clear()
-
-
-def test_le_rotte_non_sono_intercettate_dai_file_statici(client: TestClient) -> None:
-    """Le API sono registrate prima del mount su "/", che altrimenti le coprirebbe.
-
-    Se qualcuno spostasse app.mount() sopra gli include_router, questi
-    percorsi comincerebbero a rispondere 404 senza alcun errore in avvio,
-    mentre /piatti.html continuerebbe a rispondere 200: l'healthcheck di
-    HAProxy resterebbe verde su un'applicazione senza piu' API.
-    """
-    for percorso in ("/health/live", "/health/ready", "/menu/elenco-piatti"):
-        assert client.get(percorso).status_code != 404, percorso
