@@ -1,9 +1,13 @@
-# Pubblica immagine e chart quando viene pubblicata una GitHub release.
+# Pubblica le immagini e il chart quando viene pubblicata una GitHub release.
 #
 # Mai su push a main: una versione esiste solo se qualcuno la rilascia, e
-# immagine e chart escono sempre insieme con lo stesso numero (vX.Y.Z -> X.Y.Z).
-# Il cluster homelab installa il chart da oci://ghcr.io/martinazelli/charts/menu
-# fissando quella versione in git.
+# le due immagini e il chart escono sempre insieme con lo stesso numero
+# (vX.Y.Z -> X.Y.Z):
+#   - ghcr.io/martinazelli/menu            (backend)
+#   - ghcr.io/martinazelli/menu-frontend   (frontend)
+#   - oci://ghcr.io/martinazelli/charts/menu
+# Il cluster homelab installa il chart da quel percorso fissando la versione
+# in git.
 #
 # Il tag v2 usato dal laboratorio kubernetes-lab non viene toccato: questo
 # workflow pubblica solo tag X.Y.Z.
@@ -20,6 +24,9 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -31,8 +38,15 @@ jobs:
       # -W error: un warning e' un errore anche in CI.
       - run: python -m pytest -W error
 
+  test-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t menu-frontend:ci frontend
+      - run: frontend/verifica_immagine.sh menu-frontend:ci
+
   publish:
-    needs: test
+    needs: [test, test-frontend]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -52,25 +66,47 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
+      - id: meta-backend
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/martinazelli/menu
           tags: type=raw,value=${{ steps.version.outputs.value }}
+      # Una cache GHA per immagine: con lo scope condiviso le due build
+      # si sfratterebbero a vicenda.
       - uses: docker/build-push-action@v7
         with:
-          context: .
-          file: Dockerfile
+          context: backend
+          file: backend/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ steps.meta-backend.outputs.tags }}
+          labels: ${{ steps.meta-backend.outputs.labels }}
           build-args: GIT_SHA=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+      - id: meta-frontend
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/martinazelli/menu-frontend
+          tags: type=raw,value=${{ steps.version.outputs.value }}
+      # GHCR crea un package nuovo come privato: dopo la prima release
+      # menu-frontend va reso pubblico una volta nelle impostazioni del
+      # package, perche' il laboratorio Ansible e il cluster lo scaricano
+      # senza credenziali.
+      - uses: docker/build-push-action@v7
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta-frontend.outputs.tags }}
+          labels: ${{ steps.meta-frontend.outputs.labels }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
       - uses: azure/setup-helm@v5
         with:
-          version: v4.3.2
+          version: v4.3.3
       - name: Package and push chart
         env:
           VERSION: ${{ steps.version.outputs.value }}
