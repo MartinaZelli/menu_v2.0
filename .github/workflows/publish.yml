@@ -1,16 +1,19 @@
 # Pubblica le immagini e il chart quando viene pubblicata una GitHub release.
 #
 # Mai su push a main: una versione esiste solo se qualcuno la rilascia, e
-# le due immagini e il chart escono sempre insieme con lo stesso numero
-# (vX.Y.Z -> X.Y.Z):
+# le due immagini e il chart escono sempre insieme con lo stesso numero:
 #   - ghcr.io/martinazelli/menu            (backend)
 #   - ghcr.io/martinazelli/menu-frontend   (frontend)
 #   - oci://ghcr.io/martinazelli/charts/menu
-# Il cluster homelab installa il chart da quel percorso fissando la versione
-# in git.
+# Le immagini hanno come tag il tag della release (vX.Y.Z, con suffisso di
+# prerelease ammesso, es. v1.2.3-rc1); la versione del chart e' lo stesso
+# numero senza la v. Il cluster homelab installa il chart da quel percorso
+# fissando la versione in git.
 #
+# Il commit del tag deve essere su main, altrimenti il workflow fallisce.
+# Nessun tag latest: chi consuma le immagini fissa sempre una versione.
 # Il tag v2 usato dal laboratorio kubernetes-lab non viene toccato: questo
-# workflow pubblica solo tag X.Y.Z.
+# workflow pubblica solo tag vX.Y.Z.
 name: publish
 
 on:
@@ -50,16 +53,41 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
       - id: version
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          version="${TAG#v}"
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "release tag $TAG is not vX.Y.Z" >&2
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]]; then
+            echo "il tag $TAG non e' vX.Y.Z" >&2
             exit 1
           fi
-          echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "chart=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: tag su main
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          ANTENATO=0
+          NON_ANTENATO=1
+          # --force: la release (ri)crea il tag e il riferimento in cache
+          # potrebbe puntare altrove; senza, git rifiuta con "would clobber
+          # existing tag".
+          git fetch origin main --tags --force
+          TAG_SHA=$(git rev-list -n 1 "$TAG")
+          stato=0
+          git merge-base --is-ancestor "$TAG_SHA" origin/main || stato=$?
+          if [[ "$stato" -eq "$ANTENATO" ]]; then
+            exit 0
+          fi
+          if [[ "$stato" -eq "$NON_ANTENATO" ]]; then
+            echo "il tag $TAG non e' su main" >&2
+            exit 1
+          fi
+          echo "verifica del tag $TAG su main fallita (git status $stato)" >&2
+          exit 1
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -70,7 +98,9 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/martinazelli/menu
-          tags: type=raw,value=${{ steps.version.outputs.value }}
+          # Senza questo, metadata-action aggiunge latest.
+          flavor: latest=false
+          tags: type=raw,value=${{ steps.version.outputs.tag }}
       # Una cache GHA per immagine: con lo scope condiviso le due build
       # si sfratterebbero a vicenda.
       - uses: docker/build-push-action@v7
@@ -88,7 +118,9 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/martinazelli/menu-frontend
-          tags: type=raw,value=${{ steps.version.outputs.value }}
+          # Senza questo, metadata-action aggiunge latest.
+          flavor: latest=false
+          tags: type=raw,value=${{ steps.version.outputs.tag }}
       # GHCR crea un package nuovo come privato: dopo la prima release
       # menu-frontend va reso pubblico una volta nelle impostazioni del
       # package, perche' il laboratorio Ansible e il cluster lo scaricano
@@ -109,13 +141,18 @@ jobs:
           version: v4.3.3
       - name: Package and push chart
         env:
-          VERSION: ${{ steps.version.outputs.value }}
+          CHART_VERSION: ${{ steps.version.outputs.chart }}
+          APP_VERSION: ${{ steps.version.outputs.tag }}
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REGISTRY_USER: ${{ github.actor }}
         run: |
           helm repo add bjw-s https://bjw-s-labs.github.io/helm-charts/
           helm dependency build deploy/chart
           helm lint deploy/chart --strict
-          helm package deploy/chart --version "$VERSION" --app-version "$VERSION"
+          # appVersion = tag della release: il tag delle immagini nel chart
+          # vale di default {{ .Chart.AppVersion }}, quindi il chart X.Y.Z
+          # installa le immagini vX.Y.Z. La versione del chart resta senza v
+          # perche' Helm vuole SemVer.
+          helm package deploy/chart --version "$CHART_VERSION" --app-version "$APP_VERSION"
           echo "$REGISTRY_TOKEN" | helm registry login ghcr.io --username "$REGISTRY_USER" --password-stdin
-          helm push "menu-$VERSION.tgz" oci://ghcr.io/martinazelli/charts
+          helm push "menu-$CHART_VERSION.tgz" oci://ghcr.io/martinazelli/charts

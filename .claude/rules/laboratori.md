@@ -4,7 +4,7 @@ Il progetto è di appoggio a laboratori di studio in repo separati:
 
 - **Ansible** `ansible_ubuntu_docker_menu` (`/home/topina/Sviluppo/ansible_ubuntu_docker_menu`): clona il branch indicato da `GIT_VERSION` (oggi `feature/implementazioni`) e fa `docker compose up` dei servizi `app` e `popola-db`.
 - **Ansible + OpenTofu** [iac-homelab-opentofu-ansible](https://github.com/MartinaZelli/iac-homelab-opentofu-ansible) (ruolo `costruzione_progetto`): stesso schema, clona `GIT_VERSION` (default `main` se non impostata) e mette HAProxy davanti alla porta 8000 con `LB_CHECK_PATH`. Il passaggio alle due immagini, ad Alembic e all'instradamento per percorso è proposto nella issue [#1](https://github.com/MartinaZelli/iac-homelab-opentofu-ansible/issues/1).
-- **Kubernetes** [kubernetes-lab](https://github.com/MartinaZelli/kubernetes-lab) (cartella `manifests/`): consuma `ghcr.io/martinazelli/menu:v2`, un'unica immagine con API e pagine, costruita a mano. Il workflow di release non pubblica mai `:v2`.
+- **Kubernetes** [kubernetes-lab](https://github.com/MartinaZelli/kubernetes-lab) (cartella `manifests/`): consuma `ghcr.io/martinazelli/menu:v2`, un'unica immagine con API e pagine, costruita a mano. Il workflow di release non pubblica mai `:v2`. Il passaggio alle due immagini versionate, a un proxy nginx davanti al NodePort e ad Alembic è proposto nella issue [#1](https://github.com/MartinaZelli/kubernetes-lab/issues/1).
 
 **Non modificarli mai.** I passaggi vanno fatti a mano da chi studia. Quando una modifica qui richiede un intervento là, si annota in `NOTE_LAB.md` (non versionato, nella radice); una issue nel loro repo si apre solo su richiesta esplicita.
 

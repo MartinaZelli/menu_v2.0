@@ -621,13 +621,17 @@ separazione) e `popola_db.py` lanciato da un Job.
 - un Secret `menu-secrets` (chiavi `root-password`, `db-password`) che il
   chart **non** crea: lo fornisce il cluster, cifrato con SOPS.
 
-Immagini e chart si pubblicano **pubblicando una GitHub release** `vX.Y.Z`:
-il workflow `publish.yml` esegue ruff e i test del backend, verifica
-l'immagine del frontend con `frontend/verifica_immagine.sh`, costruisce le
-immagini amd64 `ghcr.io/martinazelli/menu:X.Y.Z` e
-`ghcr.io/martinazelli/menu-frontend:X.Y.Z` e pubblica il chart
-`oci://ghcr.io/martinazelli/charts/menu` con la stessa versione. Mai su push
-a `main`. GHCR crea i pacchetti nuovi come privati: dopo la prima release
+Immagini e chart si pubblicano **pubblicando una GitHub release**: dopo il
+merge su `main` si crea il tag `vX.Y.Z` (ammesso un suffisso di prerelease,
+per esempio `v1.3.0-rc1`) e la release. Il workflow `publish.yml` rifiuta un
+tag in un altro formato o il cui commit non è su `main`, esegue ruff e i test
+del backend, verifica l'immagine del frontend con
+`frontend/verifica_immagine.sh`, costruisce le immagini amd64
+`ghcr.io/martinazelli/menu:vX.Y.Z` e `ghcr.io/martinazelli/menu-frontend:vX.Y.Z`
+(taggate esattamente come la release, nessun `latest`) e pubblica il chart
+`oci://ghcr.io/martinazelli/charts/menu` con versione `X.Y.Z`, senza `v`
+perché Helm vuole SemVer; il suo `appVersion` è `vX.Y.Z`, quindi il chart
+installa le immagini della stessa release. Mai su push a `main`. GHCR crea i pacchetti nuovi come privati: dopo la prima release
 `menu-frontend` va reso pubblico una volta, dalle impostazioni del pacchetto.
 
 ### Migrazioni invece di `popola_db.py`
