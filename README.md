@@ -3,8 +3,9 @@
 Applicazione web per la generazione automatica e il salvataggio di menù
 settimanali, con vincoli su proteine, stagionalità e tempo di preparazione.
 
-**Stack:** FastAPI + SQLAlchemy + MySQL/MariaDB, frontend HTML/JS vanilla servito
-staticamente dalla stessa applicazione. Nessun build step per il frontend.
+**Stack:** due applicazioni, due immagini. Backend FastAPI + SQLAlchemy +
+MySQL/MariaDB (`ghcr.io/martinazelli/menu`); frontend HTML/JS vanilla servito da
+nginx (`ghcr.io/martinazelli/menu-frontend`). Nessun build step per il frontend.
 
 ---
 
@@ -12,88 +13,103 @@ staticamente dalla stessa applicazione. Nessun build step per il frontend.
 
 ```text
 .
-├── Dockerfile
-├── docker-compose.yml
-├── main.py                  # entrypoint: monta router e file statici, avvia uvicorn
-├── requirements.txt
-├── requirements-dev.txt     # dipendenze di test (NON entrano nell'immagine)
-├── pytest.ini
-├── ruff.toml                # configurazione del linter
-├── popola_db.py             # script di inizializzazione/sincronizzazione DB
-├── data_piatti.py           # dataset dei piatti (usato da popola_db.py)
-├── .env                     # NON versionato: credenziali DB + HOST_IP
-├── deploy/chart/           # chart Helm per il cluster homelab (bjw-s common)
-├── .github/workflows/       # publish.yml: immagine + chart a ogni GitHub release
-├── src/
-│   ├── __init__.py
-│   ├── attesa_db.py         # attesa del database, condivisa popola_db/migrazioni
-│   ├── config.py            # configurazione del DB, condivisa app/popola_db
-│   ├── costanti.py          # GIORNI, MOMENTI, ID_SEGNAPOSTO, PERSONE_DEFAULT
-│   ├── migrazioni.py        # python3 -m src.migrazioni: applica le migrazioni Alembic
-│   ├── migrations/          # ambiente Alembic e revisioni (schema + dati iniziali)
-│   ├── database.py          # modelli ORM SQLAlchemy + get_db() + init_db()
-│   ├── enums.py             # Proteina, Stagione, Tipologia, Ruolo, Giorni_settimana
-│   ├── health.py            # sonde /health/live e /health/ready
-│   ├── ingredienti.py       # RigaIngrediente, Ricetta, ListaSpesa (Pydantic)
-│   ├── lista_spesa.py       # componi_lista() (pura), salvataggio e lettura della lista
-│   ├── piatto.py            # Piatto, PiattoNelMenu (+ ruolo), PiattoCreate
-│   ├── piatto_manuale.py    # modello Pydantic PiattoManuale (pasto bloccato)
-│   ├── richiesta_menu.py    # modello Pydantic Richiesta (body di POST /menu)
-│   ├── ricette.py           # catalogo degli ingredienti, ricette di piatti e pasti
-│   ├── risposta_menu.py     # modelli Pydantic Pasti / Pasti_settimana / Risposta
-│   ├── router.py            # endpoint FastAPI
-│   ├── service.py           # generazione, contorni, storico, piatti
-│   └── statici.py           # StaticFiles con Cache-Control: no-cache
-├── tests/                   # pytest su SQLite in memoria
-└── static/
-    ├── comune.js            # codice condiviso: escape, date, schede, editor ingredienti, lista
-    ├── comune.css           # stile condiviso, compresa la vista smartphone
-    ├── index.html           # generatore di menù
-    ├── piatti.html          # gestione anagrafica piatti, con le ricette
-    ├── ingredienti.html     # catalogo degli ingredienti: correggere, unire, eliminare
-    └── storico.html         # menù salvati
+├── docker-compose.yml           # sviluppo locale: backend, frontend, proxy
+├── .env                         # NON versionato: credenziali DB + HOST_IP
+├── deploy/
+│   ├── chart/                   # chart Helm per il cluster homelab (bjw-s common)
+│   └── compose/proxy.conf       # proxy di sviluppo: stessa divisione dell'Ingress
+├── .github/workflows/           # publish.yml: due immagini + chart a ogni GitHub release
+├── .claude/rules/               # regole per Claude Code (vedi CLAUDE.md)
+├── backend/
+│   ├── Dockerfile
+│   ├── main.py                  # entrypoint: registra router e documentazione, avvia uvicorn
+│   ├── requirements.txt
+│   ├── requirements-dev.txt     # dipendenze di test (NON entrano nell'immagine)
+│   ├── pytest.ini
+│   ├── ruff.toml                # configurazione del linter
+│   ├── popola_db.py             # script di inizializzazione/sincronizzazione DB
+│   ├── data_piatti.py           # dataset dei piatti (usato da popola_db.py)
+│   ├── bozze_ricette/           # foglio di lavoro delle ricette (non entra nell'immagine)
+│   ├── src/
+│   │   ├── __init__.py
+│   │   ├── attesa_db.py         # attesa del database, condivisa popola_db/migrazioni
+│   │   ├── config.py            # configurazione del DB, condivisa app/popola_db
+│   │   ├── costanti.py          # GIORNI, MOMENTI, ID_SEGNAPOSTO, PERSONE_DEFAULT
+│   │   ├── documentazione.py    # riferimento Scalar delle API su /docs/scalar
+│   │   ├── migrazioni.py        # python3 -m src.migrazioni: applica le migrazioni Alembic
+│   │   ├── migrations/          # ambiente Alembic e revisioni (schema + dati iniziali)
+│   │   ├── database.py          # modelli ORM SQLAlchemy + get_db() + init_db()
+│   │   ├── enums.py             # Proteina, Stagione, Tipologia, Ruolo, Giorni_settimana
+│   │   ├── health.py            # sonde /health/live e /health/ready
+│   │   ├── ingredienti.py       # RigaIngrediente, Ricetta, ListaSpesa (Pydantic)
+│   │   ├── lista_spesa.py       # componi_lista() (pura), salvataggio e lettura della lista
+│   │   ├── piatto.py            # Piatto, PiattoNelMenu (+ ruolo), PiattoCreate
+│   │   ├── piatto_manuale.py    # modello Pydantic PiattoManuale (pasto bloccato)
+│   │   ├── richiesta_menu.py    # modello Pydantic Richiesta (body di POST /menu)
+│   │   ├── ricette.py           # catalogo degli ingredienti, ricette di piatti e pasti
+│   │   ├── risposta_menu.py     # modelli Pydantic Pasti / Pasti_settimana / Risposta
+│   │   ├── router.py            # endpoint FastAPI
+│   │   └── service.py           # generazione, contorni, storico, piatti
+│   └── tests/                   # pytest su SQLite in memoria
+└── frontend/
+    ├── Dockerfile               # nginx non privilegiato, porta 8080
+    ├── nginx.conf               # Cache-Control: no-cache, nessun fallback su index.html
+    ├── verifica_immagine.sh     # smoke test dell'immagine (anche in CI)
+    └── static/
+        ├── comune.js            # codice condiviso: escape, date, schede, editor ingredienti, lista
+        ├── comune.css           # stile condiviso, compresa la vista smartphone
+        ├── index.html           # generatore di menù
+        ├── piatti.html          # gestione anagrafica piatti, con le ricette
+        ├── ingredienti.html     # catalogo degli ingredienti: correggere, unire, eliminare
+        └── storico.html         # menù salvati
 ```
 
-⚠️ `popola_db.py` e `data_piatti.py` stanno nella **radice** del repo, non in
+⚠️ `popola_db.py` e `data_piatti.py` stanno nella radice di `backend/`, non in
 `src/`. Nel container vengono copiati in `/app/popola_db/`.
 
 ---
 
 ## Architettura
 
-### Due processi, una sola immagine
+### Due immagini, tre processi
 
-| Processo | Comando | Ruolo |
-|---|---|---|
-| applicazione | `python3 main.py` (default del Dockerfile) | serve API e frontend su :8000 |
-| inizializzazione | `python3 popola_db/popola_db.py` | crea le tabelle e sincronizza i dati, poi termina |
+| Processo | Immagine | Comando | Ruolo |
+|---|---|---|---|
+| API | `menu` | `python3 main.py` (default del Dockerfile) | serve le API su :8000 |
+| inizializzazione | `menu` | `python3 popola_db/popola_db.py` oppure `python3 -m src.migrazioni` | crea le tabelle e i dati, poi termina |
+| pagine | `menu-frontend` | nginx (default dell'immagine) | serve le pagine su :8080 |
 
-Un'immagine è un **ambiente di esecuzione**, non un programma: contiene tutto il
-necessario, e il comando si sceglie all'avvio. Costruirne due separate
-duplicherebbe le dipendenze e le farebbe divergere nel tempo.
+Il popolamento usa la stessa immagine delle API: un'immagine è un **ambiente
+di esecuzione**, e il comando si sceglie all'avvio. Le pagine invece hanno
+un'immagine propria: non condividono nulla con Python, e così si rilasciano e
+si mettono in cache indipendentemente dalle API.
 
 `popola_db.py` **non** viene eseguito dall'applicazione all'avvio: è un processo a
 sé, che va lanciato prima o indipendentemente.
 
-### Ordine dei mount in `main.py`
+### Instradamento per percorso
 
-```python
-app.include_router(health.router)                                   # PRIMA
-app.include_router(router.router)                                   # PRIMA
-app.mount("/", StaticFilesRiconvalidati(directory="static", html=True), ...)  # POI
-```
+Il frontend chiama le API con percorsi relativi (`/menu/...`), quindi le due
+applicazioni stanno dietro lo stesso host e la divisione è per percorso:
 
-`StaticFilesRiconvalidati` ([src/statici.py](src/statici.py)) aggiunge
-`Cache-Control: no-cache`. Senza, il browser applica la freschezza euristica e
-dopo un rilascio continua a mostrare per giorni le pagine vecchie. `no-cache`
-non vieta la cache: obbliga a riconvalidare con l'ETag, e se il file non è
-cambiato il server risponde `304` senza corpo.
+| Percorso | Destinazione |
+|---|---|
+| `/menu`, `/menu/...` | backend :8000 |
+| `/docs`, `/docs/...` (Swagger, Scalar) | backend :8000 |
+| `/openapi.json` | backend :8000 |
+| tutto il resto | frontend :8080 |
 
-L'ordine è vincolante. Starlette valuta le rotte nell'ordine di registrazione e
-un mount su `/` corrisponde a **qualunque** percorso: registrato prima dei
-router intercetterebbe `/menu` e `/health`. Il guasto sarebbe subdolo — nessun
-errore in avvio, solo 404 — e `/piatti.html` continuerebbe a rispondere 200,
-quindi l'healthcheck di HAProxy resterebbe verde su un'applicazione senza API.
+`/health` non è instradato: le sonde servono all'orchestratore, non al
+pubblico. La regola è scritta in tre posti da tenere allineati: l'Ingress del
+chart (`deploy/chart/values.yaml`), il proxy di sviluppo
+(`deploy/compose/proxy.conf`) e HAProxy nel laboratorio Ansible (proposta nella
+issue [iac-homelab-opentofu-ansible#1](https://github.com/MartinaZelli/iac-homelab-opentofu-ansible/issues/1)).
+
+nginx aggiunge `Cache-Control: no-cache` a ogni pagina
+([frontend/nginx.conf](frontend/nginx.conf)). Senza, il browser applica la
+freschezza euristica e dopo un rilascio continua a mostrare per giorni le
+pagine vecchie. `no-cache` non vieta la cache: obbliga a riconvalidare con
+l'ETag, e se il file non è cambiato il server risponde `304` senza corpo.
 
 ### Due livelli di modelli, allineati a mano
 
@@ -316,8 +332,21 @@ Fuori dal prefisso, per le sonde di Kubernetes:
 | `GET` | `/health/live` | il processo risponde. **Non tocca il database** |
 | `GET` | `/health/ready` | il processo *e* il database rispondono (`SELECT 1`). 503 se no |
 
-Il frontend è montato sulla radice `/` con `StaticFiles(..., html=True)`, quindi
-`http://host:porta/` serve `index.html`, `/piatti.html` la pagina di anagrafica e
+Documentazione delle API, per chi le usa da un'altra applicazione:
+
+| Percorso | Contenuto |
+|---|---|
+| `/docs` | Swagger UI generata da FastAPI |
+| `/docs/scalar` | riferimento [Scalar](https://scalar.com) con console di prova; il JavaScript arriva da jsDelivr a una versione fissata, telemetria e assistente AI spenti |
+| `/openapi.json` | lo schema OpenAPI, per generare client |
+
+ReDoc è spento: `/redoc` non sarebbe instradato. L'API **non ha
+autenticazione** e CORS accetta qualunque origine: un'altra applicazione la
+chiama direttamente (nel cluster dal Service `menu:8000`, da fuori attraverso
+l'Ingress su `/menu/...`).
+
+Le pagine le serve l'immagine del frontend: `http://host:porta/` serve
+`index.html`, `/piatti.html` la pagina di anagrafica e
 `/storico.html` i menù salvati, `/ingredienti.html` il catalogo degli ingredienti. `index.html?settimana=AAAA-MM-GG` apre un menù
 salvato nel generatore; con `&data=AAAA-MM-GG` lo sposta su un'altra data
 (per posizione: il primo giorno del menù diventa il giorno scelto) e salvandolo
@@ -331,8 +360,6 @@ le schede si scambiano trascinandole con il mouse (pietanza su pietanza,
 contorno su contorno; non sugli schermi touch). Le date si scrivono
 gg/mm/aaaa in qualunque lingua del browser; tutte le finestre hanno la X in
 alto, che resta visibile mentre il contenuto scorre.
-
-Documentazione interattiva generata da FastAPI: `/docs`.
 
 **Perché le sonde sono due.** Kubernetes reagisce in modo opposto: se fallisce la
 *liveness* **uccide e riavvia** il container, se fallisce la *readiness* lo toglie
@@ -413,14 +440,14 @@ Questo è il punto che più spesso confonde, e vale la pena chiarirlo:
 1. **Interpolazione nel compose file.** Compose legge automaticamente `.env` dalla
    directory del progetto per risolvere i `${...}` scritti *dentro*
    `docker-compose.yml`. È così che viene valorizzato `HOST_IP` in
-   `ports: - "${HOST_IP}:8000:8000"`. Questa sostituzione avviene sulla macchina
-   host, prima che il container esista.
+   `ports: - "${HOST_IP}:8000:80"` del proxy. Questa sostituzione avviene sulla
+   macchina host, prima che il container esista.
 2. **Variabili d'ambiente del container.** La direttiva `env_file: - .env` prende
    lo stesso file e ne inietta il contenuto *dentro* il container. È così che
    l'applicazione riceve `DB_HOST`, `DB_USER`, ecc.
 
 Se `HOST_IP` manca, Compose non fallisce: emette un warning e lo sostituisce con
-stringa vuota, ottenendo `":8000:8000"`, che Docker interpreta come binding su
+stringa vuota, ottenendo `":8000:80"`, che Docker interpreta come binding su
 **tutte** le interfacce. Funziona, ma espone la porta oltre l'intenzione: se volevi
 `127.0.0.1` ti ritrovi raggiungibile dalla rete locale.
 
@@ -459,8 +486,17 @@ frequenze sono soddisfatte a ogni generazione.
 
 ## Esecuzione locale (Docker Compose)
 
-> **Attenzione:** `docker-compose.yml` definisce solo i servizi `app` e `popola-db`.
-> **Non contiene un servizio MySQL.** Il default `DB_HOST=db` presuppone un database
+`docker-compose.yml` serve allo **sviluppo locale**: i deploy usano le immagini
+pubblicate. Definisce quattro servizi:
+
+| Servizio | Cosa |
+|---|---|
+| `app` | backend, costruito da `backend/`; non pubblica porte |
+| `popola-db` | stessa immagine, lancia `popola_db.py` e termina |
+| `frontend` | pagine, costruito da `frontend/`; non pubblica porte |
+| `proxy` | nginx su `${HOST_IP}:8000`, divide i percorsi come l'Ingress ([deploy/compose/proxy.conf](deploy/compose/proxy.conf)) |
+
+> **Attenzione:** **non contiene un servizio MySQL.** Il default `DB_HOST=db` presuppone un database
 > **già esistente e raggiungibile** su quella rete. Con il solo `docker compose up`
 > l'applicazione parte ma non riesce a connettersi, e `popola-db` esaurisce i suoi
 > 10 tentativi e termina con codice 1.
@@ -480,27 +516,41 @@ DB_PASSWORD=…
 Poi, avendo un MySQL/MariaDB raggiungibile come `db` sulla rete `menu-network`:
 
 ```bash
-docker compose up --build            # avvia l'applicazione
+docker compose up --build            # avvia backend, frontend e proxy
 docker compose run --rm popola-db    # popola il database (processo separato)
 ```
 
-L'app risponde su `http://127.0.0.1:8000`.
+Pagine e API rispondono su `http://127.0.0.1:8000` attraverso il proxy.
 
 ### Esecuzione senza container
 
 ```bash
+cd backend
 pip install -r requirements.txt
-python3 main.py                      # uvicorn su 0.0.0.0:8000
-PYTHONPATH=. python3 popola_db.py    # dalla radice del repo, non da src/
+python3 main.py                      # API su 0.0.0.0:8000 (senza pagine)
+PYTHONPATH=. python3 popola_db.py    # da backend/, non da src/
 ```
 
 Vanno esportate le variabili `DB_*` che puntano a un MySQL raggiungibile, oppure
 si accettano i default (`db:3306`), che in locale funzionano solo con una voce
-corrispondente in `/etc/hosts`.
+corrispondente in `/etc/hosts`. Senza container il backend serve solo le API e
+la documentazione: per le pagine serve il proxy di compose.
+
+L'immagine del frontend si verifica da sola, senza backend né database:
+
+```bash
+docker build -t menu-frontend:locale frontend
+frontend/verifica_immagine.sh menu-frontend:locale
+```
+
+Lo script avvia l'immagine come nel cluster (root filesystem in sola lettura,
+nessuna capability, utente 101) e controlla pagine, `Cache-Control`, `304` e
+`404`. Gira anche in CI prima della pubblicazione.
 
 ### Test e qualità
 
 ```bash
+cd backend
 python3 -m venv .venv
 ./.venv/bin/pip install -r requirements.txt -r requirements-dev.txt
 
@@ -531,10 +581,15 @@ i quali i test sembrerebbero funzionare senza verificare nulla:
 `Unknown column`. La verifica sullo stack reale resta indispensabile:
 
 ```bash
-curl -s localhost:8000/menu/elenco-piatti | head -c 200
-curl -I localhost:8000/piatti.html          # deve dare 200: healthcheck HAProxy
-curl -s localhost:8000/health/ready
+curl -s localhost:8000/menu/elenco-piatti | head -c 200   # attraverso il proxy
+curl -I localhost:8000/piatti.html                         # dal frontend
+curl -I localhost:8000/docs/scalar                         # dal backend
+docker compose exec app python3 -c \
+  "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/health/ready').status)"
 ```
+
+`/health` non passa dal proxy, per questo l'ultima verifica gira dentro il
+container del backend.
 
 Il linter è configurato in `ruff.toml` con `target-version = "py312"`, cioè la
 versione dell'**immagine** e non quella della macchina di sviluppo: è ciò che
@@ -548,23 +603,36 @@ Due deploy indipendenti.
 
 **Laboratorio** — manifest scritti a mano in
 [kubernetes-lab](https://github.com/MartinaZelli/kubernetes-lab), cartella
-`manifests/`, con l'immagine `:v2` e `popola_db.py` lanciato da un Job.
+`manifests/`, con l'immagine `:v2` (API e pagine insieme, precedente alla
+separazione) e `popola_db.py` lanciato da un Job.
 
 **Cluster homelab** — chart Helm in `deploy/chart/`, installato da Flux:
 
 - un Deployment `menu` (uid 1000, root filesystem in sola lettura, sonde su
   `/health/*`) con l'initContainer `migrate` (`python3 -m src.migrazioni`);
+- un Deployment `menu-frontend` (nginx, uid 101, root filesystem in sola
+  lettura con un `emptyDir` su `/tmp`, sonde su `/index.html`) e il suo
+  Service sulla 8080;
 - uno StatefulSet `menu-mysql` (MySQL 8.4 LTS, uid 999) con il PVC
   `menu-mysql-data`, conservato anche se il chart viene disinstallato;
-- l'Ingress, disattivato nel chart: il nome host lo decide il cluster;
+- l'Ingress, disattivato nel chart: il nome host lo decide il cluster. I
+  percorsi sono quelli della tabella in «Instradamento per percorso»; se il
+  cluster sovrascrive `ingress.main.hosts`, deve riportarli tutti e quattro;
 - un Secret `menu-secrets` (chiavi `root-password`, `db-password`) che il
   chart **non** crea: lo fornisce il cluster, cifrato con SOPS.
 
-Immagine e chart si pubblicano **pubblicando una GitHub release** `vX.Y.Z`:
-il workflow `publish.yml` esegue ruff e i test, costruisce l'immagine amd64
-`ghcr.io/martinazelli/menu:X.Y.Z` e pubblica il chart
-`oci://ghcr.io/martinazelli/charts/menu` con la stessa versione. Mai su push
-a `main`.
+Immagini e chart si pubblicano **pubblicando una GitHub release**: dopo il
+merge su `main` si crea il tag `vX.Y.Z` (ammesso un suffisso di prerelease,
+per esempio `v1.3.0-rc1`) e la release. Il workflow `publish.yml` rifiuta un
+tag in un altro formato o il cui commit non è su `main`, esegue ruff e i test
+del backend, verifica l'immagine del frontend con
+`frontend/verifica_immagine.sh`, costruisce le immagini amd64
+`ghcr.io/martinazelli/menu:vX.Y.Z` e `ghcr.io/martinazelli/menu-frontend:vX.Y.Z`
+(taggate esattamente come la release, nessun `latest`) e pubblica il chart
+`oci://ghcr.io/martinazelli/charts/menu` con versione `X.Y.Z`, senza `v`
+perché Helm vuole SemVer; il suo `appVersion` è `vX.Y.Z`, quindi il chart
+installa le immagini della stessa release. Mai su push a `main`. GHCR crea i pacchetti nuovi come privati: dopo la prima release
+`menu-frontend` va reso pubblico una volta, dalle impostazioni del pacchetto.
 
 ### Migrazioni invece di `popola_db.py`
 
@@ -589,7 +657,7 @@ Le migrazioni in `src/migrations/versions/` invece:
   latticini, aggiunge 7 vellutate e inserisce catalogo e ricette **solo per i
   piatti che non ne hanno ancora una**: una ricetta scritta dall'utente non
   viene sovrascritta. Le ricette vengono dalla bozza in
-  [bozze_ricette/ricette.py](bozze_ricette/ricette.py), che controlla le
+  [backend/bozze_ricette/ricette.py](backend/bozze_ricette/ricette.py), che controlla le
   calorie di ogni piatto (`./.venv/bin/python bozze_ricette/ricette.py`);
 - Alembic registra in `alembic_version` cosa è già applicato: rieseguirle
   (a ogni riavvio del pod) non fa nulla.
@@ -611,12 +679,19 @@ Immagine pubblicata su GHCR:
 ghcr.io/martinazelli/menu:v2
 ```
 
-Build con la revisione git impressa nelle label OCI:
+⚠️ `:v2` contiene API **e** pagine, come prima della separazione, e il
+laboratorio la usa così (un solo Deployment, pagine sulla 8000). Da `main` non
+si costruisce più un'immagine del genere: `backend/Dockerfile` produce solo le
+API. Ricostruire `:v2` da `main` lascerebbe il laboratorio senza interfaccia;
+va fatto solo dopo aver aggiunto al laboratorio il frontend e l'instradamento
+per percorso (vedi `NOTE_LAB.md`).
+
+Le immagini versionate si costruiscono con la revisione git impressa nelle
+label OCI:
 
 ```bash
-docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) \
-  -t ghcr.io/martinazelli/menu:v2 .
-docker push ghcr.io/martinazelli/menu:v2
+docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t menu:locale backend
+docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t menu-frontend:locale frontend
 ```
 
 Per sapere da quale commit viene un'immagine:
@@ -626,7 +701,7 @@ docker inspect ghcr.io/martinazelli/menu:v2 \
   --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 ```
 
-Le label OCI sono **in fondo** al Dockerfile di proposito: `revision` cambia a ogni
+Le label OCI sono **in fondo** a entrambi i Dockerfile di proposito: `revision` cambia a ogni
 commit, e ogni istruzione modificata invalida tutti i layer successivi. In cima
 costringerebbe a rifare `apk add` e `pip install` a ogni build.
 
@@ -695,7 +770,7 @@ precedente, e perché i test che li coprono non vanno rimossi.
 | Filtro stagione | Con "inverno" restavano 10 piatti su 166 e uscivano segnaposto "Manca pesce"; "mezza stagione" non selezionabile | stagioni a scelta multipla, `generico` compreso |
 | Data in UTC nel frontend | `toISOString()`: tra mezzanotte e l'una il giorno risultava quello prima | date in ora locale (`comune.js`) |
 | Nomi dei piatti in `innerHTML` senza escape | Un nome con `<` rompeva la pagina (ed era un'iniezione di HTML) | `escapeHtml()` su ogni valore |
-| Pagine vecchie dopo un rilascio | Nessun `Cache-Control`: il browser teneva le pagine per giorni | `Cache-Control: no-cache` sui file statici |
+| Pagine vecchie dopo un rilascio | Nessun `Cache-Control`: il browser teneva le pagine per giorni | `Cache-Control: no-cache` sui file statici (oggi in `frontend/nginx.conf`) |
 | Errori del server ignorati dal generatore | Un 422 svuotava la tabella senza spiegazioni | messaggio d'errore, tabella intatta |
 
 ## Ancora aperti
@@ -735,9 +810,10 @@ fosse cambiato nel codice.
 `caching_sha2_password` e senza quel pacchetto PyMySQL non riesce ad
 autenticarsi. È un errore a runtime, non a build.
 
-### Immagine sovradimensionata e container root
+### Immagine del backend sovradimensionata e container root
 
-L'immagine pesa **567 MB** (151 MB compressi) e non ha alcuna istruzione `USER`.
+L'immagine del backend pesava **567 MB** (151 MB compressi, misura precedente
+alla separazione) e non ha alcuna istruzione `USER`.
 Il Dockerfile installa `gcc`, `g++`, `musl-dev` e le librerie di sviluppo
 MariaDB, che restano nell'immagine finale anche dopo la build — ma PyMySQL è
 **puro Python** e `cryptography` distribuisce da anni wheel precompilate per

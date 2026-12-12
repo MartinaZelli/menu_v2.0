@@ -141,10 +141,3 @@ def test_nel_batch_l_errore_di_ricetta_indica_il_piatto(client: TestClient, db: 
     assert (dettaglio["piatto"], dettaglio["ingredienti"]) == (1, [1])
     # Tutto o niente: nessuno dei due piatti, nessun ingrediente nuovo.
     assert [i.nome for i in db.query(IngredienteDB).all()] == ["Pasta"]
-
-
-def test_la_pagina_ingredienti_viene_servita(client: TestClient, db: Session) -> None:
-    risposta = client.get("/ingredienti.html")
-
-    assert risposta.status_code == 200
-    assert "Ingredienti" in risposta.text
