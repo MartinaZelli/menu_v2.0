@@ -99,7 +99,13 @@ controllers:
     containers:
       app:
         image: *appImage
-        env: *dbEnv
+        env:
+          <<: *dbEnv
+          # Uvicorn legge X-Forwarded-Proto solo dagli IP elencati qui (default
+          # 127.0.0.1): senza, dietro Traefik in TLS i redirect (es. /docs/ ->
+          # /docs) uscirebbero in http://. "*" e' accettabile perche' il pod e'
+          # raggiungibile solo dall'interno del cluster, tramite l'Ingress.
+          FORWARDED_ALLOW_IPS: "*"
         securityContext: *appSecurityContext
         probes:
           # /health/live non tocca il database: se fallisce, il processo e'
