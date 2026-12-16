@@ -13,7 +13,6 @@ RUN mkdir /app
 ADD requirements.txt /app
 RUN pip install -r /app/requirements.txt
 ADD src /app/src
-ADD static /app/static
 ADD main.py /app
 RUN mkdir /app/popola_db
 ADD popola_db.py /app/popola_db
@@ -26,6 +25,6 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1
 ARG GIT_SHA=unknown
 LABEL org.opencontainers.image.source="https://github.com/MartinaZelli/menu_v2.0"
-LABEL org.opencontainers.image.description="Gestione Menù v2 — FastAPI + MySQL"
+LABEL org.opencontainers.image.description="Gestione Menù v2 — backend FastAPI + MySQL"
 LABEL org.opencontainers.image.revision="${GIT_SHA}"
 CMD ["python3", "main.py"]

@@ -1,6 +1,7 @@
 # version e appVersion restano 0.0.0 nel repo: il workflow di release li
-# sostituisce con la versione del tag (vX.Y.Z -> X.Y.Z) in `helm package`.
-# Cosi' una versione del chart corrisponde sempre a una sola immagine.
+# sostituisce in `helm package` partendo dal tag vX.Y.Z (version X.Y.Z,
+# appVersion vX.Y.Z = tag delle immagini). Cosi' una versione del chart
+# corrisponde sempre a una sola coppia di immagini.
 apiVersion: v2
 name: menu
 type: application

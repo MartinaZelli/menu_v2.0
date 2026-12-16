@@ -8,7 +8,7 @@
 # Sono fissate anche le dipendenze INDIRETTE: starlette, che cambiava, non e'
 # elencata qui sotto fra le dirette ma arriva tramite fastapi.
 #
-# Versioni verificate il 2026-12-06 su python:3.12-alpine3.24 con MySQL 8.4:
+# Versioni verificate il 2026-12-12 su python:3.12-alpine3.24 con MySQL 8.4:
 # test con -W error, popolamento, sonde e smoke test delle API.
 #
 # Per aggiornare: modificare le dirette, costruire l'immagine senza cache,
@@ -23,6 +23,8 @@ PyMySQL==1.2.4
 cryptography==51.0.1
 # migrazioni dello schema: python3 -m src.migrazioni
 alembic==1.20.1
+# riferimento delle API su /docs/scalar (src/documentazione.py)
+scalar-fastapi==1.14.0
 
 # --- indirette (richieste dalle dirette) ---
 annotated-doc==0.0.7

@@ -4,8 +4,8 @@
 # Il chart si appoggia alla libreria bjw-s "common": nessun Deployment,
 # Service o Ingress scritto a mano, tutto e' generato da questi valori.
 # I nomi delle risorse sono "<release>-<identificativo>", senza ripetizione se
-# coincidono: con release "menu" -> Deployment "menu", StatefulSet e Service
-# "menu-mysql".
+# coincidono: con release "menu" -> Deployment "menu", Deployment e Service
+# "menu-frontend", StatefulSet e Service "menu-mysql".
 #
 # Il chart si aspetta un Secret "menu-secrets", creato dal cluster, con due
 # chiavi: root-password (utente root di MySQL) e db-password (utente "menu",
@@ -56,6 +56,11 @@ x-app-pod-security: &appPodSecurityContext
 
 x-app-image: &appImage
   repository: ghcr.io/martinazelli/menu
+  tag: "{{ .Chart.AppVersion }}"
+  pullPolicy: IfNotPresent
+
+x-frontend-image: &frontendImage
+  repository: ghcr.io/martinazelli/menu-frontend
   tag: "{{ .Chart.AppVersion }}"
   pullPolicy: IfNotPresent
 
@@ -130,6 +135,56 @@ controllers:
             memory: 128Mi
           limits:
             memory: 512Mi
+
+  frontend:
+    type: deployment
+    replicas: 1
+    strategy: RollingUpdate
+    pod:
+      # 101 e' l'utente nginx di nginx-unprivileged, lo stesso dello USER
+      # dell'immagine: le pagine sono leggibili da tutti, e /tmp (emptyDir)
+      # e' l'unica cartella in cui nginx deve scrivere.
+      securityContext:
+        runAsUser: 101
+        runAsGroup: 101
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+    containers:
+      app:
+        image: *frontendImage
+        securityContext: *appSecurityContext
+        probes:
+          liveness:
+            enabled: true
+            custom: true
+            spec:
+              httpGet:
+                path: /index.html
+                port: 8080
+          readiness:
+            enabled: true
+            custom: true
+            spec:
+              httpGet:
+                path: /index.html
+                port: 8080
+          startup:
+            enabled: true
+            custom: true
+            spec:
+              httpGet:
+                path: /index.html
+                port: 8080
+              periodSeconds: 2
+              failureThreshold: 15
+        resources:
+          # nginx statico: qualche MiB a riposo.
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 64Mi
 
   mysql:
     type: statefulset
@@ -222,6 +277,12 @@ service:
     ports:
       http:
         port: 8000
+  frontend:
+    controller: frontend
+    type: ClusterIP
+    ports:
+      http:
+        port: 8080
   mysql:
     controller: mysql
     type: ClusterIP
@@ -238,15 +299,44 @@ ingress:
       traefik.ingress.kubernetes.io/router.entrypoints: websecure
       traefik.ingress.kubernetes.io/router.tls: "true"
     hosts:
+      # Il frontend chiama l'API con percorsi relativi: le due app condividono
+      # il nome host e la divisione e' per percorso. /health non e' instradato
+      # di proposito (le sonde sono per il kubelet, non per il pubblico).
+      # Stesse regole di deploy/compose/proxy.conf e della proposta HAProxy in
+      # MartinaZelli/iac-homelab-opentofu-ansible#1: tenerle allineate.
       - host: menu.example.invalid
         paths:
-          - path: /
+          - path: /menu
             pathType: Prefix
             service:
               identifier: menu
               port: http
+          # Swagger e Scalar (/docs/scalar)
+          - path: /docs
+            pathType: Prefix
+            service:
+              identifier: menu
+              port: http
+          - path: /openapi.json
+            pathType: Exact
+            service:
+              identifier: menu
+              port: http
+          - path: /
+            pathType: Prefix
+            service:
+              identifier: frontend
+              port: http
 
 persistence:
+  # nginx scrive pid e file temporanei in /tmp; il root filesystem e' in
+  # sola lettura.
+  frontend-tmp:
+    type: emptyDir
+    advancedMounts:
+      frontend:
+        app:
+          - path: /tmp
   mysql-data:
     type: persistentVolumeClaim
     # Con un solo PVC la libreria lo chiamerebbe solo "menu": il suffisso
