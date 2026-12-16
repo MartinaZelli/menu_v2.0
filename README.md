@@ -807,6 +807,14 @@ finisce fra gli obsoleti.
 - [ ] Stagione dei contorni nel dataset (oggi tutti `generico`, quindi la ignorano)
 - [x] Ricette dei piatti del dataset (migrazione `0006`; `popola_db.py` non le inserisce)
 - [ ] Lista della spesa: spuntare le voci, aggiungere voci libere, confezioni, reparti
+- [ ] Lista della spesa in una finestra **spostabile** (trascinandola si legge il
+  menu sotto), oppure aperta **di lato** al menu
+- [ ] Lista della spesa: per ogni voce un dettaglio **richiudibile** con i piatti
+  (e i pasti) in cui serve
+- [ ] Generatore, finestra del pasto: scegliendo un piatto dall'elenco dei
+  suggerimenti, la "Fonte proteica" si compila da sola con quella salvata in
+  archivio (oggi va scelta a mano). Da risolvere: i nomi con più proteine
+  (es. il polpettone, 4 varianti) nell'elenco compaiono una volta sola
 - [ ] Sostituire il sentinella `id=999` con un flag esplicito
 - [ ] Preservare i piatti aggiunti dall'interfaccia fra un popolamento e l'altro
   (risolto nel cluster con le migrazioni; `popola_db.py` li cancella ancora)
