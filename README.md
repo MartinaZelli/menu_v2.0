@@ -315,8 +315,8 @@ Tutti gli endpoint sono sotto il prefisso `/menu`.
 | `GET` | `/menu/settimane/{data}/lista-spesa` | la lista salvata, senza ricalcoli (404 se non c'è) |
 | `POST` | `/menu/settimane/{data}/lista-spesa` | crea (o ricrea) la lista dal menù salvato (404 se il menù non c'è) |
 | `GET` | `/menu/ingredienti` | catalogo degli ingredienti, con quante ricette di piatti e pasti salvati li usano |
-| `PUT` | `/menu/ingredienti/{id}` | rinomina o corregge unità e dispensa (409 se il nome è di un altro ingrediente) |
-| `POST` | `/menu/ingredienti/{id}/unisci/{destinazione}` | sposta le ricette su `destinazione` (sommando i doppioni) ed elimina l'ingrediente; 409 se le unità sono diverse |
+| `PUT` | `/menu/ingredienti/{id}` | rinomina o corregge unità e dispensa (409 se il nome è di un altro ingrediente, o se si toglie dispensa e qualche ricetta non ha la quantità) |
+| `POST` | `/menu/ingredienti/{id}/unisci/{destinazione}` | sposta le ricette su `destinazione` (sommando i doppioni) ed elimina l'ingrediente; 409 se le unità sono diverse o se una ricetta resterebbe senza quantità |
 | `DELETE` | `/menu/ingredienti/{id}` | elimina un ingrediente non usato (409 se usato) |
 | `GET` | `/menu/ricette` | ricette di tutti i piatti, `{id: [righe]}` |
 | `GET` | `/menu/elenco-piatti` | elenco completo dei piatti |

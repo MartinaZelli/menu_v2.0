@@ -14,6 +14,7 @@ from src.piatto import Piatto, PiattoCreate
 from src.ricette import (
     IngredienteDuplicato,
     IngredienteInUso,
+    QuantitaMancanti,
     RicettaNonValida,
     UnitaDiverse,
     elenca_ingredienti,
@@ -215,11 +216,12 @@ def modifica_ingrediente_catalogo(id: int, dati: IngredienteDati,
     """Rinomina o corregge un ingrediente: vale per tutte le ricette che lo usano.
 
     409 se il nome appartiene a un altro ingrediente (vanno uniti, non resi
-    omonimi: e' il nome a identificarli nelle ricette inviate dai form).
+    omonimi: e' il nome a identificarli nelle ricette inviate dai form), o se
+    si toglie "dispensa" e qualche ricetta non ha la quantita'.
     """
     try:
         trovato = modifica_ingrediente(db, id, dati)
-    except IngredienteDuplicato as e:
+    except (IngredienteDuplicato, QuantitaMancanti) as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e
     if not trovato:
@@ -245,13 +247,14 @@ def unisci_ingrediente(id: int, destinazione: int,
     """Riunisce l'ingrediente `id` in `destinazione` e lo elimina.
 
     Tutte le ricette passano a `destinazione`; se una le aveva entrambe le
-    quantita' si sommano. 409 se le unita' sono diverse.
+    quantita' si sommano. 409 se le unita' sono diverse, o se una ricetta
+    resterebbe senza quantita' per un ingrediente non di dispensa.
     """
     if id == destinazione:
         raise HTTPException(status_code=422, detail="Un ingrediente non si unisce a se stesso.")
     try:
         spostate = unisci_ingredienti(db, id, destinazione)
-    except UnitaDiverse as e:
+    except (UnitaDiverse, QuantitaMancanti) as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     if spostate is None:
         raise HTTPException(status_code=404, detail="Ingrediente inesistente.")

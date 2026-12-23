@@ -98,6 +98,105 @@ def test_unire_un_ingrediente_a_se_stesso_risponde_422(client: TestClient, db: S
     assert client.post(f"/menu/ingredienti/{voce['id']}/unisci/{voce['id']}").status_code == 422
 
 
+def _sale(quantita: float | None = None) -> dict[str, object]:
+    return {"nome": "Sale", "unita": "g", "quantita": quantita, "dispensa": True}
+
+
+def test_togliere_dispensa_con_ricette_senza_quantita_risponde_409(
+    client: TestClient, db: Session,
+) -> None:
+    """Il 409 conta le ricette da completare e lascia tutto com'era."""
+    piatto = _crea(client, "Pasta", [_sale()])
+    _crea(client, "Riso", [_sale()])
+    _crea(client, "Orzo", [_sale(5)])
+    voce = _catalogo(client)["Sale"]
+
+    risposta = client.put(f"/menu/ingredienti/{voce['id']}",
+                          json={"nome": "Sale fino", "unita": "g", "dispensa": False})
+
+    assert risposta.status_code == 409
+    assert "2 piatti e 0 pasti salvati" in risposta.json()["detail"]
+    assert _catalogo(client)["Sale"]["dispensa"] is True
+    assert _ricetta(client, piatto) == [("Sale", None)]
+
+
+def test_togliere_dispensa_conta_anche_i_pasti_salvati(client: TestClient, db: Session) -> None:
+    tabella = {g: {"pranzo": [], "cena": []} for g in GIORNI}
+    tabella["lunedi"]["cena"] = [{"id": ID_SEGNAPOSTO, "nome": "Pasta a mano", "tempo": 0,
+                                  "adatto_al_lavoro": False, "ingredienti": [_sale()]}]
+    client.post("/menu/salva", json={"data_inizio_settimana": "2026-03-02", "tabella": tabella})
+    voce = _catalogo(client)["Sale"]
+
+    risposta = client.put(f"/menu/ingredienti/{voce['id']}",
+                          json={"nome": "Sale", "unita": "g", "dispensa": False})
+
+    assert risposta.status_code == 409
+    assert "0 piatti e 1 pasti salvati" in risposta.json()["detail"]
+
+
+def test_togliere_dispensa_si_puo_se_le_quantita_ci_sono(client: TestClient, db: Session) -> None:
+    piatto = _crea(client, "Pasta", [_sale(5)])
+    voce = _catalogo(client)["Sale"]
+
+    risposta = client.put(f"/menu/ingredienti/{voce['id']}",
+                          json={"nome": "Sale", "unita": "g", "dispensa": False})
+
+    assert risposta.status_code == 200
+    assert _ricetta(client, piatto) == [("Sale", 5)]
+
+
+def test_unire_non_lascia_ricette_senza_quantita(client: TestClient, db: Session) -> None:
+    """Dispensa senza quantita' -> ingrediente normale: 409, e non si elimina nulla."""
+    piatto = _crea(client, "Pasta", [_sale()])
+    _crea(client, "Riso", [{"nome": "Sale grosso", "unita": "g", "quantita": 10}])
+    catalogo = _catalogo(client)
+
+    risposta = client.post(
+        f"/menu/ingredienti/{catalogo['Sale']['id']}/unisci/{catalogo['Sale grosso']['id']}")
+
+    assert risposta.status_code == 409
+    assert "1 piatti e 0 pasti salvati" in risposta.json()["detail"]
+    assert set(_catalogo(client)) == {"Sale", "Sale grosso"}
+    assert _ricetta(client, piatto) == [("Sale", None)]
+
+
+def test_unire_si_puo_se_la_ricetta_ha_gia_la_quantita_dell_altro(
+    client: TestClient, db: Session,
+) -> None:
+    """La riga senza quantita' confluisce in quella che ce l'ha: non resta nulla di vuoto."""
+    piatto = _crea(client, "Pasta", [_sale(),
+                                     {"nome": "Sale grosso", "unita": "g", "quantita": 10}])
+    catalogo = _catalogo(client)
+
+    risposta = client.post(
+        f"/menu/ingredienti/{catalogo['Sale']['id']}/unisci/{catalogo['Sale grosso']['id']}")
+
+    assert risposta.status_code == 200
+    assert _ricetta(client, piatto) == [("Sale grosso", 10)]
+
+
+def test_un_database_gia_rovinato_si_legge_e_si_ripara(client: TestClient, db: Session) -> None:
+    """Chi ha tolto "dispensa" con la 1.3.0 deve poter riaprire le pagine e rimetterla."""
+    piatto = _crea(client, "Pasta", [_sale()])
+    db.query(IngredienteDB).update({IngredienteDB.dispensa: False})
+    db.commit()
+    voce = _catalogo(client)["Sale"]
+
+    assert client.get("/menu/ricette").status_code == 200
+    assert _ricetta(client, piatto) == [("Sale", None)]
+    tabella = {g: {"pranzo": [], "cena": []} for g in GIORNI}
+    tabella["lunedi"]["cena"] = [{"id": piatto, "nome": "Pasta", "tempo": 20,
+                                  "adatto_al_lavoro": True}]
+    salvato = client.post("/menu/salva",
+                          json={"data_inizio_settimana": "2026-03-02", "tabella": tabella})
+    assert salvato.status_code == 200
+    assert client.get("/menu/settimane/2026-03-02/lista-spesa").json()["dispensa"] == ["Sale"]
+
+    riparato = client.put(f"/menu/ingredienti/{voce['id']}",
+                          json={"nome": "Sale", "unita": "g", "dispensa": True})
+    assert riparato.status_code == 200
+
+
 def test_un_ingrediente_usato_non_si_elimina(client: TestClient, db: Session) -> None:
     _crea(client, "Pasta", [{"nome": "Pasta", "unita": "g", "quantita": 100}])
     voce = _catalogo(client)["Pasta"]
