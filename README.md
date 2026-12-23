@@ -568,8 +568,16 @@ Su ogni PR e su ogni push a `main`, `ci.yml` fa girare quattro controlli in
 parallelo: ruff e pytest, le verifiche delle due immagini, il chart
 (`helm lint --strict` e `helm template`). Sono definiti una volta sola in
 `controlli.yml`, che richiama anche `publish.yml`: una release passa dagli
-stessi controlli delle PR. Tutti si possono lanciare in locale con i comandi
-di questa sezione.
+stessi controlli delle PR. Per unire su `main` devono essere tutti verdi.
+
+Si possono lanciare in locale: test, linter e immagini con i comandi di questa
+sezione, il chart con:
+
+```bash
+helm dependency build deploy/chart
+helm lint deploy/chart --strict
+helm template menu deploy/chart --set ingress.main.enabled=true
+```
 
 ### Test e qualità
 

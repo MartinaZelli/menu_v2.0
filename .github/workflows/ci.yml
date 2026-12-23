@@ -11,12 +11,16 @@ permissions:
   contents: read
 
 # Un nuovo push sulla stessa PR annulla i controlli del commit superato.
-# Su main head_ref non esiste e il gruppo e' unico per ogni esecuzione: li'
+# Il numero della PR e non il nome del branch: due fork possono avere branch
+# con lo stesso nome e si annullerebbero a vicenda.
+# Su main il numero non esiste e il gruppo e' unico per ogni esecuzione: li'
 # ogni commit si controlla fino in fondo.
 concurrency:
-  group: ci-${{ github.head_ref || github.run_id }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  # Il nome di questo job fa parte dei controlli obbligatori per unire su main:
+  # prima di cambiarlo, leggere la nota in controlli.yml.
   controlli:
     uses: ./.github/workflows/controlli.yml

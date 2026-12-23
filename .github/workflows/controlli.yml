@@ -7,6 +7,15 @@
 #
 # Qui niente "concurrency": un workflow richiamato vede il nome di chi lo
 # richiama, e una release potrebbe annullare se stessa. Sta in ci.yml.
+#
+# NOMI DEI JOB: per unire su main questi quattro controlli devono essere verdi:
+#   controlli / backend            controlli / immagine-backend
+#   controlli / immagine-frontend  controlli / chart
+# (<job di ci.yml> / <job di questo file>). L'elenco sta su GitHub, in
+# Settings > Rules > Rulesets > proteggi-main, e non segue le modifiche fatte
+# qui: se si rinomina o si toglie un job va aggiornato, altrimenti le PR
+# aspettano per sempre un controllo che non arriva. Un job nuovo non e'
+# obbligatorio finche' non lo si aggiunge a quell'elenco.
 name: controlli
 
 on:

@@ -24,13 +24,18 @@ trap pulizia EXIT
 
 fallisci() {
     echo "ERRORE: $1" >&2
+    echo "--- log di $NOME" >&2
+    docker logs --tail 40 "$NOME" >&2 || true
     exit 1
 }
 
 docker run -d --name "$NOME" --read-only --tmpfs /tmp --cap-drop ALL \
     --user "$UID_GID" -p "127.0.0.1::$PORTA_CONTENITORE" "$IMMAGINE" > /dev/null
 
-porta=$(docker port "$NOME" "$PORTA_CONTENITORE/tcp" | head -n 1 | sed 's/.*://')
+# Senza "|| fallisci", con set -e lo script si chiuderebbe qui se nginx e' gia'
+# terminato, e la pulizia cancellerebbe i log che spiegano il perche'.
+porta=$(docker port "$NOME" "$PORTA_CONTENITORE/tcp" | head -n 1 | sed 's/.*://') \
+    || fallisci "il contenitore non e' in esecuzione"
 readonly BASE="http://127.0.0.1:$porta"
 
 pronto=no
@@ -41,13 +46,12 @@ for _ in $(seq "$TENTATIVI"); do
     fi
     sleep "$ATTESA"
 done
-if [ "$pronto" != si ]; then
-    docker logs "$NOME" >&2 || true
-    fallisci "/index.html non risponde dopo $TENTATIVI tentativi"
-fi
+[ "$pronto" = si ] || fallisci "/index.html non risponde dopo $TENTATIVI tentativi"
 
+# || true, qui e sotto: se nginx cade curl esce con errore, ma il codice diventa
+# 000 (o le intestazioni restano vuote) e il controllo che segue chiama fallisci.
 codice() {
-    curl -s -o /dev/null -w '%{http_code}' "$@"
+    curl -s -o /dev/null -w '%{http_code}' "$@" || true
 }
 
 for percorso in index.html piatti.html storico.html ingredienti.html comune.js comune.css; do
@@ -55,14 +59,14 @@ for percorso in index.html piatti.html storico.html ingredienti.html comune.js c
     [ "$ottenuto" = 200 ] || fallisci "/$percorso risponde $ottenuto, atteso 200"
 done
 
-intestazioni=$(curl -s -D - -o /dev/null "$BASE/index.html")
+intestazioni=$(curl -s -D - -o /dev/null "$BASE/index.html" || true)
 cache=$(echo "$intestazioni" | grep -i '^cache-control:' | sed 's/^[^:]*: *//' | tr -d '\r' || true)
 [ "$cache" = "$CACHE_ATTESA" ] || fallisci "Cache-Control di /index.html e' '$cache', atteso '$CACHE_ATTESA'"
 
 etag=$(echo "$intestazioni" | grep -i '^etag:' | sed 's/^[^:]*: *//' | tr -d '\r' || true)
 [ -n "$etag" ] || fallisci "ETag assente su /index.html"
 
-intestazioni304=$(curl -s -D - -o /dev/null -H "If-None-Match: $etag" "$BASE/index.html")
+intestazioni304=$(curl -s -D - -o /dev/null -H "If-None-Match: $etag" "$BASE/index.html" || true)
 stato304=$(echo "$intestazioni304" | head -n 1 | awk '{print $2}')
 [ "$stato304" = 304 ] || fallisci "If-None-Match risponde $stato304, atteso 304"
 cache304=$(echo "$intestazioni304" | grep -i '^cache-control:' | sed 's/^[^:]*: *//' | tr -d '\r' || true)

@@ -70,7 +70,10 @@ done
 
 docker run -d --name "$NOME" "${OPZIONI[@]}" -p "127.0.0.1::$PORTA_CONTENITORE" \
     "$IMMAGINE" > /dev/null
-porta=$(docker port "$NOME" "$PORTA_CONTENITORE/tcp" | head -n 1 | sed 's/.*://')
+# Senza "|| fallisci", con set -e lo script si chiuderebbe qui se l'app e' gia'
+# terminata, e la pulizia cancellerebbe i log che spiegano il perche'.
+porta=$(docker port "$NOME" "$PORTA_CONTENITORE/tcp" | head -n 1 | sed 's/.*://') \
+    || fallisci "il contenitore dell'app non e' in esecuzione"
 readonly BASE="http://127.0.0.1:$porta"
 
 pronto=no
@@ -85,12 +88,14 @@ done
 
 for percorso in health/live docs docs/scalar openapi.json menu/elenco-piatti \
     menu/ingredienti menu/ricette menu/settimane; do
-    ottenuto=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$percorso")
+    # || true: se l'app cade, curl scrive 000 e ci pensa la riga sotto.
+    ottenuto=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$percorso" || true)
     [ "$ottenuto" = 200 ] || fallisci "/$percorso risponde $ottenuto, atteso 200"
 done
 
 # 200 con un elenco vuoto vorrebbe dire migrazioni passate senza il dataset.
-piatti=$(curl -s "$BASE/menu/elenco-piatti")
+piatti=$(curl -s "$BASE/menu/elenco-piatti") \
+    || fallisci "/menu/elenco-piatti non risponde"
 [[ "$piatti" == *'"id":'* ]] || fallisci "/menu/elenco-piatti e' vuoto"
 
 echo "OK: $IMMAGINE verificata"
