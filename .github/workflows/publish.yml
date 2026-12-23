@@ -22,35 +22,19 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          # La stessa minor dell'immagine (python:3.12-alpine3.24).
-          python-version: "3.12"
-      - run: pip install -r requirements.txt -r requirements-dev.txt
-      - run: ruff check .
-      # -W error: un warning e' un errore anche in CI.
-      - run: python -m pytest -W error
-
-  test-frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: docker build -t menu-frontend:ci frontend
-      - run: frontend/verifica_immagine.sh menu-frontend:ci
+  # Gli stessi controlli delle PR: se uno fallisce non si pubblica nulla.
+  controlli:
+    uses: ./.github/workflows/controlli.yml
 
   publish:
-    needs: [test, test-frontend]
+    needs: controlli
     runs-on: ubuntu-latest
+    # Solo questo job pubblica: i controlli non ricevono il permesso.
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
         with:

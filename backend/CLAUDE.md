@@ -79,4 +79,4 @@ Contorni, dopo le pietanze: li ricevono primi e secondi (`vuole_contorno`), tran
 
 ## Immagine
 
-[Dockerfile](Dockerfile): `python:3.12-alpine3.24`, file della radice elencati uno per uno, `src/` intero. L'immagine non ha `USER`: nel cluster gira come uid 1000 con root filesystem in sola lettura, imposto dal chart (verificato con `docker run --read-only --cap-drop ALL --user 1000:1000`). CORS è `allow_origins=["*"]`, da restringere prima di qualsiasi esposizione reale; l'API non ha autenticazione.
+[Dockerfile](Dockerfile): `python:3.12-alpine3.24`, file della radice elencati uno per uno, `src/` intero. L'immagine non ha `USER`: nel cluster gira come uid 1000 con root filesystem in sola lettura, imposto dal chart. [verifica_immagine.sh](verifica_immagine.sh) `<immagine>` la avvia con quelle restrizioni su un MySQL usa e getta (versione letta dal chart): migrazioni due volte, poi sonda e API. Gira in CI su ogni PR. CORS è `allow_origins=["*"]`, da restringere prima di qualsiasi esposizione reale; l'API non ha autenticazione.

@@ -18,7 +18,8 @@ nginx (`ghcr.io/martinazelli/menu-frontend`). Nessun build step per il frontend.
 ├── deploy/
 │   ├── chart/                   # chart Helm per il cluster homelab (bjw-s common)
 │   └── compose/proxy.conf       # proxy di sviluppo: stessa divisione dell'Ingress
-├── .github/workflows/           # publish.yml: due immagini + chart a ogni GitHub release
+├── .github/workflows/           # ci.yml: controlli su ogni PR; publish.yml: due immagini + chart a
+│                                # ogni release; controlli.yml: i controlli, richiamati da entrambi
 ├── .claude/rules/               # regole per Claude Code (vedi CLAUDE.md)
 ├── backend/
 │   ├── Dockerfile
@@ -27,6 +28,7 @@ nginx (`ghcr.io/martinazelli/menu-frontend`). Nessun build step per il frontend.
 │   ├── requirements-dev.txt     # dipendenze di test (NON entrano nell'immagine)
 │   ├── pytest.ini
 │   ├── ruff.toml                # configurazione del linter
+│   ├── verifica_immagine.sh     # migrazioni e API dell'immagine su un MySQL vero (anche in CI)
 │   ├── popola_db.py             # script di inizializzazione/sincronizzazione DB
 │   ├── data_piatti.py           # dataset dei piatti (usato da popola_db.py)
 │   ├── bozze_ricette/           # foglio di lavoro delle ricette (non entra nell'immagine)
@@ -545,7 +547,29 @@ frontend/verifica_immagine.sh menu-frontend:locale
 
 Lo script avvia l'immagine come nel cluster (root filesystem in sola lettura,
 nessuna capability, utente 101) e controlla pagine, `Cache-Control`, `304` e
-`404`. Gira anche in CI prima della pubblicazione.
+`404`.
+
+Quella del backend si verifica contro un MySQL usa e getta, nella versione
+scritta nel chart:
+
+```bash
+docker build -t menu:locale backend
+backend/verifica_immagine.sh menu:locale
+```
+
+Lo script applica tutte le migrazioni a un database vuoto, le rilancia (la
+seconda volta non devono fallire), poi avvia l'app e controlla sonda, API e
+documentazione, sempre con le restrizioni del cluster. È ciò che trova gli
+errori che SQLite nei test non può vedere.
+
+### Controlli automatici
+
+Su ogni PR e su ogni push a `main`, `ci.yml` fa girare quattro controlli in
+parallelo: ruff e pytest, le verifiche delle due immagini, il chart
+(`helm lint --strict` e `helm template`). Sono definiti una volta sola in
+`controlli.yml`, che richiama anche `publish.yml`: una release passa dagli
+stessi controlli delle PR. Tutti si possono lanciare in locale con i comandi
+di questa sezione.
 
 ### Test e qualità
 
@@ -624,9 +648,8 @@ separazione) e `popola_db.py` lanciato da un Job.
 Immagini e chart si pubblicano **pubblicando una GitHub release**: dopo il
 merge su `main` si crea il tag `vX.Y.Z` (ammesso un suffisso di prerelease,
 per esempio `v1.3.0-rc1`) e la release. Il workflow `publish.yml` rifiuta un
-tag in un altro formato o il cui commit non è su `main`, esegue ruff e i test
-del backend, verifica l'immagine del frontend con
-`frontend/verifica_immagine.sh`, costruisce le immagini amd64
+tag in un altro formato o il cui commit non è su `main`, esegue gli stessi
+controlli delle PR (`controlli.yml`), costruisce le immagini amd64
 `ghcr.io/martinazelli/menu:vX.Y.Z` e `ghcr.io/martinazelli/menu-frontend:vX.Y.Z`
 (taggate esattamente come la release, nessun `latest`) e pubblica il chart
 `oci://ghcr.io/martinazelli/charts/menu` con versione `X.Y.Z`, senza `v`

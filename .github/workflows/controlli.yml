@@ -1,0 +1,83 @@
+# I controlli del progetto, in un posto solo. Non parte da solo: lo richiamano
+# ci.yml (ogni PR e ogni push a main) e publish.yml (prima di pubblicare).
+# Con due copie, prima o poi la release controllerebbe cose diverse dalle PR.
+#
+# Quattro job in parallelo e indipendenti: un errore del linter non nasconde
+# quello di una migrazione.
+#
+# Qui niente "concurrency": un workflow richiamato vede il nome di chi lo
+# richiama, e una release potrebbe annullare se stessa. Sta in ci.yml.
+name: controlli
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          # La stessa minor dell'immagine (python:3.12-alpine3.24).
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: ruff check .
+      # -W error: un warning e' un errore anche in CI.
+      - run: python -m pytest -W error
+
+  immagine-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      # load: l'immagine resta sul runner per la verifica, non si pubblica.
+      # La cache e' la stessa di publish.yml. Si scrive solo da main: quella
+      # scritta da una PR la vedrebbe solo quella PR, e toglierebbe spazio.
+      - uses: docker/build-push-action@v7
+        with:
+          context: backend
+          load: true
+          tags: menu:ci
+          cache-from: type=gha,scope=backend
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=backend' || '' }}
+      - run: backend/verifica_immagine.sh menu:ci
+
+  immagine-frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: frontend
+          load: true
+          tags: menu-frontend:ci
+          cache-from: type=gha,scope=frontend
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=frontend' || '' }}
+      - run: frontend/verifica_immagine.sh menu-frontend:ci
+
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+        with:
+          # La stessa di publish.yml.
+          version: v4.3.3
+      - run: helm repo add bjw-s https://bjw-s-labs.github.io/helm-charts/
+      - run: helm dependency build deploy/chart
+      - run: helm lint deploy/chart --strict
+      # L'Ingress e' spento di default: senza accenderlo, un errore nei suoi
+      # percorsi non si vedrebbe.
+      - run: helm template menu deploy/chart --set ingress.main.enabled=true > /dev/null

@@ -18,4 +18,5 @@ paths:
 - Il chart impone uid 1000 al backend e 101 al frontend, root filesystem in sola lettura e nessuna capability: un'immagine che scrive su disco fuori da `/tmp` (frontend) o in assoluto (backend) si rompe nel cluster.
 - `docker-compose.yml` serve allo sviluppo locale e non definisce MySQL: `DB_HOST` deve puntare a un database esterno. Il `.env` serve a due cose distinte: Compose lo legge per interpolare `${HOST_IP}` e `env_file:` lo inietta nei container. Senza `HOST_IP` la porta del proxy finisce su tutte le interfacce, con un solo warning.
 - Le migrazioni nel cluster girano come initContainer `migrate` prima dell'app (nessun hook Helm): con un hook post-upgrade il codice nuovo partirebbe prima dello schema nuovo.
+- **Controlli in un posto solo**: un controllo nuovo va in `controlli.yml`, non in `ci.yml` o `publish.yml`, che lo richiamano. Niente `concurrency` in `controlli.yml`: vede il nome di chi lo richiama e una release potrebbe annullarsi da sola.
 - Versioni di immagini base, action e strumenti: verificare l'ultima release alla fonte ufficiale prima di fissarle.

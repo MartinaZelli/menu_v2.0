@@ -38,6 +38,10 @@ python3 main.py                                          # API su 0.0.0.0:8000, 
 PYTHONPATH=. python3 popola_db.py                        # popolamento distruttivo (compose, lab)
 python3 -m src.migrazioni                                # migrazioni Alembic (cluster)
 
+# Backend: immagine e verifica su un MySQL usa e getta (dalla radice)
+docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t menu:locale backend
+backend/verifica_immagine.sh menu:locale
+
 # Frontend: immagine e verifica (dalla radice)
 docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t menu-frontend:locale frontend
 frontend/verifica_immagine.sh menu-frontend:locale
@@ -56,7 +60,8 @@ Verifica manuale: le pagine su `http://<HOST_IP>:8000/`, le API su `/docs` (Swag
 
 ## Rilascio e deploy
 
-- Immagini e chart si pubblicano **solo** pubblicando una GitHub release ([.github/workflows/publish.yml](.github/workflows/publish.yml)): dopo il merge su `main` si crea il tag `vX.Y.Z` (suffisso di prerelease ammesso, es. `v1.3.0-rc1`) e la release. Il workflow verifica il formato del tag e che il suo commit sia su `main` (altrimenti fallisce), testa il backend, verifica l'immagine del frontend, poi pubblica `menu:vX.Y.Z` e `menu-frontend:vX.Y.Z` (il tag delle immagini è **il tag della release**, nessun `latest`) e il chart `X.Y.Z` (senza `v`: Helm vuole SemVer). Mai su push a `main`.
+- I controlli (ruff, pytest, verifica delle due immagini, chart) stanno solo in [.github/workflows/controlli.yml](.github/workflows/controlli.yml), richiamato da `ci.yml` (ogni PR, push a `main`) e da `publish.yml` (release).
+- Immagini e chart si pubblicano **solo** pubblicando una GitHub release ([.github/workflows/publish.yml](.github/workflows/publish.yml)): dopo il merge su `main` si crea il tag `vX.Y.Z` (suffisso di prerelease ammesso, es. `v1.3.0-rc1`) e la release. Il workflow verifica il formato del tag e che il suo commit sia su `main` (altrimenti fallisce), esegue i controlli, poi pubblica `menu:vX.Y.Z` e `menu-frontend:vX.Y.Z` (il tag delle immagini è **il tag della release**, nessun `latest`) e il chart `X.Y.Z` (senza `v`: Helm vuole SemVer). Mai su push a `main`.
 - `version` e `appVersion` in `Chart.yaml` restano `0.0.0`: li imposta il workflow (`version` = `X.Y.Z`, `appVersion` = `vX.Y.Z`), e il tag delle immagini del chart è `{{ .Chart.AppVersion }}`: il chart `X.Y.Z` installa le immagini `vX.Y.Z`.
 - Il chart si aspetta un Secret `menu-secrets` (chiavi `root-password`, `db-password`) creato dal cluster.
 - **Cluster homelab** (Flux): installa `oci://ghcr.io/martinazelli/charts/menu` a una versione fissata nel repo GitOps.
