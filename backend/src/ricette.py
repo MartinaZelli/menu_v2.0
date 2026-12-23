@@ -4,7 +4,7 @@ Le funzioni ricevono la sessione e NON fanno commit: scrivono dentro la
 transazione di chi le chiama (il salvataggio di un piatto o di un menu), cosi'
 piatto e ricetta entrano insieme o non entra nessuno dei due.
 """
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from src.database import IngredienteDB, IngredientePastoDB, IngredientePiattoDB
@@ -113,9 +113,18 @@ def salva_ricetta_pasto(db: Session, pasto_id: int, righe: list[RigaIngrediente]
 
 
 def _riga(voce: RigaDB) -> RigaIngrediente:
+    """Una riga del database come RigaIngrediente.
+
+    Senza quantita' vale come dispensa, qualunque cosa dica il catalogo. Fino
+    alla 1.3.0 si poteva togliere "dispensa" a un ingrediente usato senza
+    quantita': RigaIngrediente rifiuta quella combinazione, e una sola riga
+    cosi' faceva rispondere 500 a TUTTE le ricette. Chi scrive e' severo
+    (QuantitaMancanti), chi legge tollera i dati gia' presenti.
+    """
     ingrediente = voce.ingrediente
     return RigaIngrediente(nome=ingrediente.nome, unita=Unita(ingrediente.unita),
-                           quantita=voce.quantita, dispensa=ingrediente.dispensa)
+                           quantita=voce.quantita,
+                           dispensa=ingrediente.dispensa or voce.quantita is None)
 
 
 def _leggi(db: Session, modello: type[RigaDB], colonna: str,
@@ -180,11 +189,49 @@ class UnitaDiverse(Exception):
     """Unire grammi e pezzi darebbe quantita' senza senso."""
 
 
+class QuantitaMancanti(Exception):
+    """Alcune ricette resterebbero senza quantita' per un ingrediente non di dispensa."""
+
+    def __init__(self, nome: str, piatti: int, pasti: int) -> None:
+        super().__init__(
+            f"\"{nome}\" e' senza quantita' nelle ricette di {piatti} piatti e {pasti} pasti "
+            "salvati, e solo un ingrediente di dispensa puo' esserlo: scrivi prima le quantita'.")
+
+
+def _righe_senza_quantita(db: Session, modello: type[RigaDB], colonna: str,
+                          ingrediente_id: int, verso_id: int | None = None) -> int:
+    """Quante ricette usano l'ingrediente senza dirne la quantita'.
+
+    Con `verso_id` (unione) non contano le ricette che hanno gia' una quantita'
+    per l'ingrediente di destinazione: li' _sposta() tiene quella.
+    """
+    query = db.query(modello).filter(modello.ingrediente_id == ingrediente_id,
+                                     modello.quantita.is_(None))
+    if verso_id is not None:
+        genitore = getattr(modello, colonna)
+        coperte = select(genitore).where(modello.ingrediente_id == verso_id,
+                                         modello.quantita.is_not(None))
+        query = query.filter(genitore.not_in(coperte))
+    return query.count()
+
+
+def _verifica_quantita(db: Session, voce: IngredienteDB, verso_id: int | None = None) -> None:
+    """Solleva QuantitaMancanti se `voce` ha ricette senza quantita'. Prima di scrivere."""
+    piatti = _righe_senza_quantita(db, IngredientePiattoDB, "piatto_id", voce.id, verso_id)
+    pasti = _righe_senza_quantita(db, IngredientePastoDB, "pasto_id", voce.id, verso_id)
+    if piatti or pasti:
+        raise QuantitaMancanti(voce.nome, piatti, pasti)
+
+
 def modifica_ingrediente(db: Session, ingrediente_id: int, dati: IngredienteDati) -> bool:
     """Rinomina o corregge unita' e dispensa. False se l'ingrediente non esiste.
 
     Cambiare l'unita' lascia gli stessi numeri nelle ricette (100 g -> 100 ml):
     serve a correggere un'unita' sbagliata, ed e' il frontend ad avvisare.
+
+    Togliere "dispensa" richiede che le ricette abbiano gia' le quantita'
+    (QuantitaMancanti). Si controlla solo il passaggio da si' a no: un
+    ingrediente gia' in quello stato si deve poter ancora correggere.
     """
     voce = db.get(IngredienteDB, ingrediente_id)
     if voce is None:
@@ -194,6 +241,8 @@ def modifica_ingrediente(db: Session, ingrediente_id: int, dati: IngredienteDati
     if any(chiave_ingrediente(nome) == chiave for (nome,) in altri):
         raise IngredienteDuplicato(
             f"Esiste gia' un ingrediente \"{dati.nome}\": per riunirli usa \"Unisci\".")
+    if voce.dispensa and not dati.dispensa:
+        _verifica_quantita(db, voce)
     voce.nome = dati.nome
     voce.unita = dati.unita.value
     voce.dispensa = dati.dispensa
@@ -255,6 +304,8 @@ def unisci_ingredienti(db: Session, da_id: int, verso_id: int) -> int | None:
         raise UnitaDiverse(
             f"\"{da.nome}\" e' in {da.unita} e \"{verso.nome}\" in {verso.unita}: "
             "correggi prima l'unita' di uno dei due.")
+    if not verso.dispensa:
+        _verifica_quantita(db, da, verso_id)
     spostate = (_sposta(db, IngredientePiattoDB, "piatto_id", da_id, verso_id)
                 + _sposta(db, IngredientePastoDB, "pasto_id", da_id, verso_id))
     # Il flush manda gli UPDATE delle ricette prima della DELETE: altrimenti la
