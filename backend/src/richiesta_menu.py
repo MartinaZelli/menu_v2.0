@@ -2,6 +2,7 @@ from datetime import date
 
 from pydantic import BaseModel  # <--- Fondamentale
 
+from src.costanti import Giorno, Momento
 from src.enums import GIORNI_LAVORATIVI_DEFAULT, Giorni_settimana, Stagione
 from src.piatto_manuale import PiattoManuale
 
@@ -9,8 +10,8 @@ from src.piatto_manuale import PiattoManuale
 class SlotMenu(BaseModel):
     """Un pasto della settimana: giorno (senza accento, es. "lunedi") e momento."""
 
-    giorno: str
-    momento: str
+    giorno: Giorno
+    momento: Momento
 
 
 class Richiesta(BaseModel):  # <--- Eredita da BaseModel

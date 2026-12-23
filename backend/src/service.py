@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from src.costanti import GIORNI, ID_SEGNAPOSTO, MOMENTI, PERSONE_DEFAULT
 from src.database import MacroDB, PastoSalvatoDB, PiattoDB, SettimanaDB
-from src.enums import Giorni_settimana, Ruolo, Stagione, Tipologia, valore_enum
+from src.enums import Giorni_settimana, Proteina, Ruolo, Stagione, Tipologia, valore_enum
 from src.ingredienti import ListaSpesa, RigaIngrediente
 from src.lista_spesa import componi_lista, leggi_lista, occorrenze, salva_lista
 from src.piatto import Piatto, PiattoCreate, PiattoNelMenu
@@ -68,20 +68,27 @@ def _giorno_inizio(data_inizio: date) -> Giorni_settimana:
     return list(Giorni_settimana)[data_inizio.weekday()]
 
 
-def genera_pool_proteine_dinamico(frequenza: dict[str, int], totale_target: int) -> list[str]:
-    pool = []
-    for prot, qta in frequenza.items():
-        pool.extend([prot] * qta)
-    
-    proteine_chiave = list(frequenza.keys())
-    if not proteine_chiave:
-        proteine_chiave = ["legumi", "carne bianca", "carne rossa", "pesce", "uova", "latticini"]
+# Usate solo se la tabella `macro` e' vuota: senza frequenze vanno bene tutte.
+PROTEINE_SENZA_MACRO: list[str] = [p.value for p in Proteina]
 
-    while len(pool) < totale_target:
-        pool.append(random.choice(proteine_chiave))
-    
+
+def genera_pool_proteine_dinamico(frequenza: dict[str, int], ammesse: set[str],
+                                  totale_target: int) -> list[str]:
+    """Una proteina per ogni pasto da riempire, secondo le frequenze residue.
+
+    Se le frequenze non bastano si completa a caso fra le `ammesse`, quelle che
+    l'utente vuole almeno una volta. Non si guarda `frequenza`: li' lo zero puo'
+    anche voler dire "gia' coperta dai pasti bloccati". Senza proteine ammesse
+    il pool resta vuoto.
+    """
+    pool = [prot for prot, qta in frequenza.items() for _ in range(qta)]
+    completamento = sorted(ammesse) if frequenza else PROTEINE_SENZA_MACRO
+    while completamento and len(pool) < totale_target:
+        pool.append(random.choice(completamento))
+
     random.shuffle(pool)
     return pool[:totale_target]
+
 
 # Chiave di uno slot del menu: "lunedi_pranzo". Stessa convenzione usata
 # dal frontend per i pasti bloccati.
@@ -203,7 +210,9 @@ class SceltaPietanze:
         In ordine di preferenza: le proteine ancora previste dalle frequenze
         (pool), e solo se nessuna ha un piatto adatto le altre ammesse, perche'
         un piatto in piu' di uova e' meglio di un pasto vuoto. In entrambi i
-        casi prima i piatti nuovi, poi quelli gia' usati.
+        casi prima i piatti nuovi, poi quelli gia' usati: ripetere un piatto e'
+        meglio che superare la frequenza di un'altra proteina, che e' una scelta
+        alimentare.
 
         Si estrae prima la proteina e poi il piatto: estraendo direttamente fra
         i piatti vincerebbero le proteine con piu' ricette in archivio.
@@ -274,7 +283,8 @@ def _scegli_pietanze(scelta: SceltaPietanze, pranzi_lavoro: set[Slot], giorni_no
 
     for slot in slot_in_ordine(giorni_nomi):
         if slot not in mappa_pasti and not riempi(slot):
-            mancante = random.choice(sorted(set(pool_proteine)))
+            # Pool vuoto: nessuna proteina ha una frequenza maggiore di zero.
+            mancante = random.choice(sorted(set(pool_proteine)) or ["un piatto"])
             mappa_pasti[slot] = _segnaposto(f"Manca {mancante}")
     return legami
 
@@ -308,13 +318,16 @@ def genera_menu_ordinato(db: Session, richiesta: Richiesta) -> Risposta:
     mappa_pasti = {f"{pb.giorno}_{pb.momento}": pb.piatto for pb in pietanze_bloccate}
 
     frequenza_residua = frequenza_ideale.copy()
-    for pb in pietanze_bloccate:
-        prot = valore_enum(pb.piatto.proteina)
+    # mappa_pasti e non pietanze_bloccate: due blocchi sullo stesso pasto ne
+    # occupano uno solo.
+    for bloccata in mappa_pasti.values():
+        prot = valore_enum(bloccata.proteina)
         if prot in frequenza_residua:
             frequenza_residua[prot] = max(0, frequenza_residua[prot] - 1)
 
-    posti_liberi = 14 - len(pietanze_bloccate)
-    pool_proteine = genera_pool_proteine_dinamico(frequenza_residua, posti_liberi)
+    ammesse = {proteina for proteina, volte in frequenza_ideale.items() if volte}
+    posti_liberi = len(GIORNI) * len(MOMENTI) - len(mappa_pasti)
+    pool_proteine = genera_pool_proteine_dinamico(frequenza_residua, ammesse, posti_liberi)
 
     # date.today() e non datetime.now(UTC): la settimana del menu segue il
     # calendario locale di chi lo usa, non un istante assoluto.
@@ -329,7 +342,7 @@ def genera_menu_ordinato(db: Session, richiesta: Richiesta) -> Risposta:
         pietanze=[p for p in tutti_piatti if p.tipologia != Tipologia.CONTORNO.value
                   and stagione_compatibile(p.stagione, stagioni)
                   and p.tempo <= richiesta.tempo_massimo],
-        ammesse={proteina for proteina, volte in frequenza_ideale.items() if volte},
+        ammesse=ammesse,
         usati={_chiave_nome(p.nome) for p in mappa_pasti.values()},
     )
     legami = _scegli_pietanze(scelta, pranzi_lavoro, giorni_nomi, mappa_pasti, pool_proteine)

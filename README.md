@@ -183,7 +183,8 @@ l'ordine reale (conta per gli avanzi, che si cucinano il giorno prima). Prima le
    sottratte dalle frequenze residue.
 3. **Costruzione del pool** — `genera_pool_proteine_dinamico()` produce una lista di
    proteine lunga quanto i posti liberi, ripetendo ciascuna secondo la sua frequenza
-   e completando a caso se non basta. La lista viene mescolata.
+   e completando a caso, se non basta, fra le proteine con frequenza maggiore di
+   zero. La lista viene mescolata.
 4. **Pranzi lavorativi, a ritroso** — cicla sui giorni lavorativi dall'ultimo al
    primo, nell'ordine della settimana, e per ogni pranzo ancora vuoto sceglie una
    proteina dal pool, **fra quelle che hanno un piatto adatto a quel pasto**, poi
@@ -198,10 +199,12 @@ l'ordine reale (conta per gli avanzi, che si cucinano il giorno prima). Prima le
    richiesto solo se lo slot è un pranzo in un giorno lavorativo.
 
 **Varietà.** `SceltaPietanze` ricorda i nomi già nel menù, compresi i pasti
-bloccati, e preferisce i piatti nuovi: oltre agli avanzi, un piatto si ripete
-solo se quelli adatti sono finiti. Se nessuna proteina del pool ha un piatto per
-quel pasto si usa un'altra proteina con frequenza maggiore di zero; il
-segnaposto resta solo quando non ne ha nessuna.
+bloccati, e preferisce i piatti nuovi. **La frequenza prevale sulla varietà**:
+oltre agli avanzi, un piatto si ripete quando le proteine ancora previste non
+hanno più piatti nuovi adatti, anche se ne avrebbe una proteina che ha già
+raggiunto la sua frequenza. Succede soprattutto con un tempo massimo basso. Se
+nessuna proteina del pool ha un piatto per quel pasto si usa un'altra proteina
+con frequenza maggiore di zero; il segnaposto resta solo quando non ne ha nessuna.
 
 **Stagioni.** Passano i piatti delle stagioni selezionate; `generico` è una
 stagione come le altre, proposta di default dal frontend ma che si può togliere.
@@ -220,8 +223,8 @@ Dopo le pietanze, un secondo passaggio aggiunge i contorni:
   giorno dopo), altrimenti due slot dopo (pranzo + pranzo, cena + cena). Mai più
   di due slot per gruppo;
 - `scegli_contorni()` assegna a ogni gruppo un contorno diverso finché ce ne
-  sono, senza riproporre quelli bloccati. I contorni **ignorano la stagione** (nel dataset sono tutti `generico`)
-  e il **tempo massimo vale per il contorno da solo**;
+  sono, evitando finché possibile quelli bloccati. I contorni **ignorano la
+  stagione** (nel dataset sono tutti `generico`) e il **tempo massimo vale per il contorno da solo**;
 - pietanza e contorno si bloccano separatamente (`PiattoManuale.ruolo`), e
   `Richiesta.senza_contorno` elenca i pasti in cui l'utente ha scelto "nessun
   contorno".
@@ -231,8 +234,8 @@ Nella risposta ogni pasto è una lista di `PiattoNelMenu` (un `Piatto` più
 
 ### Il piatto sentinella `id=999`
 
-Se al punto 5 nessun piatto in anagrafica soddisfa i filtri, con nessuna proteina, lo slot riceve un
-segnaposto:
+Se al punto 5 nessun piatto in anagrafica soddisfa i filtri, con nessuna proteina a
+frequenza maggiore di zero, lo slot riceve un segnaposto:
 
 ```python
 Piatto(id=999, nome=f"Manca {prot_scelta}", tempo=0, adatto_al_lavoro=False)

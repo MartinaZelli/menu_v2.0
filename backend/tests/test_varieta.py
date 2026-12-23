@@ -121,6 +121,63 @@ def test_una_proteina_a_frequenza_zero_non_fa_da_riserva(
     assert {p["nome"] for p in pietanze.values()} == {"Manca pesce"}
 
 
+def test_una_proteina_a_frequenza_zero_non_completa_la_settimana(
+    client: TestClient, db: Session,
+) -> None:
+    """Frequenze che non bastano per 14 pasti: si completa solo con le proteine volute."""
+    db.add_all([MacroDB(proteina="pesce", frequenza=7),
+                MacroDB(proteina="carne rossa", frequenza=0),
+                _piatto("Orata", "pesce"), _piatto("Bollito", "carne rossa")])
+    db.commit()
+
+    for seme in range(10):
+        random.seed(seme)
+        nomi = {p["nome"] for p in _per_slot(_menu(client)).values()}
+        assert nomi == {"Orata"}, f"seme {seme}"
+
+
+def test_con_tutte_le_frequenze_a_zero_restano_i_segnaposto(
+    client: TestClient, db: Session,
+) -> None:
+    db.add_all([MacroDB(proteina="pesce", frequenza=0), _piatto("Orata", "pesce")])
+    db.commit()
+
+    pietanze = _per_slot(_menu(client))
+
+    assert len(pietanze) == 14
+    assert {p["nome"] for p in pietanze.values()} == {"Manca un piatto"}
+
+
+def test_blocchi_ripetuti_sullo_stesso_pasto_contano_una_volta(
+    client: TestClient, db: Session,
+) -> None:
+    """Contano i pasti occupati, non i blocchi ricevuti: gli altri 13 restano da riempire."""
+    orata = _piatto("Orata", "pesce")
+    db.add_all([MacroDB(proteina="pesce", frequenza=14), orata])
+    db.commit()
+    blocco = _blocco(orata, "lunedi", "cena")
+    db.delete(orata)
+    db.commit()
+
+    pietanze = _per_slot(_menu(client, pasti_bloccati=[blocco] * 14))
+
+    assert Counter(p["nome"] for p in pietanze.values()) == {"Orata": 1, "Manca pesce": 13}
+
+
+@pytest.mark.parametrize(("giorno", "momento"), [("lunedì", "cena"), ("lunedi", "merenda")])
+def test_un_blocco_su_un_pasto_inesistente_risponde_422(
+    client: TestClient, db: Session, giorno: str, momento: str,
+) -> None:
+    orata = _piatto("Orata", "pesce")
+    db.add_all([MacroDB(proteina="pesce", frequenza=14), orata])
+    db.commit()
+
+    risposta = client.post("/menu", json={
+        "data_inizio_settimana": LUNEDI, "pasti_bloccati": [_blocco(orata, giorno, momento)]})
+
+    assert risposta.status_code == 422
+
+
 def test_un_contorno_bloccato_non_viene_riproposto(
     client: TestClient, db_popolato: Session,
 ) -> None:

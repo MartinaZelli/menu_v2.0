@@ -59,9 +59,9 @@ La fonte è [bozze_ricette/ricette.py](bozze_ricette/ricette.py), un foglio di l
 `genera_menu_ordinato`, 14 slot. La settimana parte dal giorno di `data_inizio_settimana` (`giorni_dal()` ruota l'ordine) e ogni passaggio segue l'ordine reale. Pietanze (`_scegli_pietanze`):
 
 1. legge da `macro` le frequenze per proteina e le decrementa in base alle pietanze bloccate (i contorni bloccati non contano);
-2. costruisce un pool di proteine lungo quanto i posti liberi;
+2. costruisce un pool di proteine lungo quanto i posti liberi, completandolo solo con quelle a frequenza > 0;
 3. riempie **a ritroso** i pranzi dei giorni lavorativi filtrando per proteina, stagione (`stagione_compatibile`: solo le stagioni scelte, `generico` compreso; NULL = generico), `tempo <= tempo_massimo` e `adatto_al_lavoro`, escludendo i contorni; con probabilità 0.60 ripete il piatto nel giorno precedente (avanzi: il verso all'indietro serve perché l'avanzo si cucina *prima* di essere consumato) e registra la coppia;
-4. riempie gli slot restanti. In 3 e 4 `SceltaPietanze.scegli()` estrae solo fra le proteine del pool con un piatto adatto, preferisce i nomi non ancora usati (bloccati compresi) e ripiega sulle altre proteine con frequenza > 0; se nessuna ha un candidato inserisce un segnaposto con **`id=999`** e nome `"Manca <proteina>"`.
+4. riempie gli slot restanti. In 3 e 4 `SceltaPietanze.scegli()` estrae solo fra le proteine del pool con un piatto adatto, preferisce i nomi non ancora usati (bloccati compresi) e ripiega sulle altre proteine con frequenza > 0 solo se quelle del pool non hanno piatti adatti, nemmeno già usati (la frequenza prevale sulla varietà); se nessuna ha un candidato inserisce un segnaposto con **`id=999`** e nome `"Manca <proteina>"`.
 
 Contorni, dopo le pietanze: li ricevono primi e secondi (`vuole_contorno`), tranne gli slot con un contorno bloccato o in `Richiesta.senza_contorno`. `abbina_contorni()` (pura) li raggruppa a coppie (prima gli avanzi, poi lo slot dopo, poi due slot dopo; mai più di due) e `scegli_contorni()` dà a ogni coppia un contorno diverso. I contorni **ignorano la stagione** e il tempo massimo vale per il contorno da solo. Nella risposta ogni pasto è `[pietanza, contorno?]` di `PiattoNelMenu` con il campo `ruolo`.
 
