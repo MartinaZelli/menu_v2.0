@@ -36,6 +36,7 @@ class PiattoDB(Base):
     tempo = Column(Integer)
     adatto_al_lavoro = Column(Boolean)
     tipologia = Column(String(50))
+    colonna_di_prova = Column(Boolean)
 
 # --- TABELLA TOTALE (Settimana) ---
 class SettimanaDB(Base):
