@@ -186,15 +186,22 @@ l'ordine reale (conta per gli avanzi, che si cucinano il giorno prima). Prima le
    e completando a caso se non basta. La lista viene mescolata.
 4. **Pranzi lavorativi, a ritroso** — cicla sui giorni lavorativi dall'ultimo al
    primo, nell'ordine della settimana, e per ogni pranzo ancora vuoto sceglie una
-   proteina dal pool, poi un piatto che soddisfi tutti i filtri: proteina,
-   stagione, `tempo <= tempo_massimo` e `adatto_al_lavoro == True`. I contorni
-   sono esclusi dalle pietanze.
+   proteina dal pool, **fra quelle che hanno un piatto adatto a quel pasto**, poi
+   un piatto che soddisfi tutti i filtri: proteina, stagione,
+   `tempo <= tempo_massimo` e `adatto_al_lavoro == True`. I contorni sono esclusi
+   dalle pietanze.
    Con probabilità **0.60** lo stesso piatto viene ripetuto nel giorno precedente
    (prima si tenta il pranzo, altrimenti la cena): è la logica degli avanzi, e il
    verso all'indietro serve proprio perché l'avanzo si cucina *prima* di essere
    consumato.
 5. **Riempimento degli slot restanti** — stessa selezione, ma `adatto_al_lavoro` è
    richiesto solo se lo slot è un pranzo in un giorno lavorativo.
+
+**Varietà.** `SceltaPietanze` ricorda i nomi già nel menù, compresi i pasti
+bloccati, e preferisce i piatti nuovi: oltre agli avanzi, un piatto si ripete
+solo se quelli adatti sono finiti. Se nessuna proteina del pool ha un piatto per
+quel pasto si usa un'altra proteina con frequenza maggiore di zero; il
+segnaposto resta solo quando non ne ha nessuna.
 
 **Stagioni.** Passano i piatti delle stagioni selezionate; `generico` è una
 stagione come le altre, proposta di default dal frontend ma che si può togliere.
@@ -213,7 +220,7 @@ Dopo le pietanze, un secondo passaggio aggiunge i contorni:
   giorno dopo), altrimenti due slot dopo (pranzo + pranzo, cena + cena). Mai più
   di due slot per gruppo;
 - `scegli_contorni()` assegna a ogni gruppo un contorno diverso finché ce ne
-  sono. I contorni **ignorano la stagione** (nel dataset sono tutti `generico`)
+  sono, senza riproporre quelli bloccati. I contorni **ignorano la stagione** (nel dataset sono tutti `generico`)
   e il **tempo massimo vale per il contorno da solo**;
 - pietanza e contorno si bloccano separatamente (`PiattoManuale.ruolo`), e
   `Richiesta.senza_contorno` elenca i pasti in cui l'utente ha scelto "nessun
@@ -224,7 +231,7 @@ Nella risposta ogni pasto è una lista di `PiattoNelMenu` (un `Piatto` più
 
 ### Il piatto sentinella `id=999`
 
-Se al punto 5 nessun piatto in anagrafica soddisfa i filtri, lo slot riceve un
+Se al punto 5 nessun piatto in anagrafica soddisfa i filtri, con nessuna proteina, lo slot riceve un
 segnaposto:
 
 ```python
@@ -308,7 +315,7 @@ Tutti gli endpoint sono sotto il prefisso `/menu`.
 | Metodo | Percorso | Descrizione |
 |---|---|---|
 | `POST` | `/menu` | genera un menù dai vincoli passati nel body (`Richiesta`) |
-| `POST` | `/menu/salva` | salva il menù (con persone e ricette dei pasti a mano) e rigenera la sua lista della spesa; upsert per data, 409 se una ricetta non si accorda con il catalogo |
+| `POST` | `/menu/salva` | salva il menù (con persone e ricette dei pasti a mano) e rigenera la sua lista della spesa; upsert per data, 409 se una ricetta non si accorda con il catalogo o se un piatto non è più in archivio |
 | `GET` | `/menu/settimane` | menù salvati, dal più recente, con il numero di pasti |
 | `GET` | `/menu/settimane/{data}` | un menù salvato, nella stessa forma di `POST /menu` (404 se non c'è) |
 | `DELETE` | `/menu/settimane/{data}` | elimina un menù salvato e la sua lista (404 se non c'è) |
