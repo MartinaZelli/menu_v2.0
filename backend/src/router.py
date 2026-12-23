@@ -63,6 +63,8 @@ def salva_menu(risposta: Risposta, db: Session = Depends(get_db)) -> dict[str, s
     """Salva la settimana e rigenera la sua lista della spesa (vedi il service)."""
     try:
         successo = src.service.salva_menu_settimanale(db, risposta)
+    except src.service.PiattiEliminati as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except RicettaNonValida as e:
         raise _errore_ricetta(e) from e
     if not successo:

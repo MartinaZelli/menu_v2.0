@@ -1,4 +1,6 @@
 import random
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import date
 
 from sqlalchemy import func
@@ -6,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from src.costanti import GIORNI, ID_SEGNAPOSTO, MOMENTI, PERSONE_DEFAULT
 from src.database import MacroDB, PastoSalvatoDB, PiattoDB, SettimanaDB
-from src.enums import Giorni_settimana, Ruolo, Stagione, Tipologia, valore_enum
+from src.enums import Giorni_settimana, Proteina, Ruolo, Stagione, Tipologia, valore_enum
 from src.ingredienti import ListaSpesa, RigaIngrediente
 from src.lista_spesa import componi_lista, leggi_lista, occorrenze, salva_lista
 from src.piatto import Piatto, PiattoCreate, PiattoNelMenu
@@ -66,20 +68,27 @@ def _giorno_inizio(data_inizio: date) -> Giorni_settimana:
     return list(Giorni_settimana)[data_inizio.weekday()]
 
 
-def genera_pool_proteine_dinamico(frequenza: dict[str, int], totale_target: int) -> list[str]:
-    pool = []
-    for prot, qta in frequenza.items():
-        pool.extend([prot] * qta)
-    
-    proteine_chiave = list(frequenza.keys())
-    if not proteine_chiave:
-        proteine_chiave = ["legumi", "carne bianca", "carne rossa", "pesce", "uova", "latticini"]
+# Usate solo se la tabella `macro` e' vuota: senza frequenze vanno bene tutte.
+PROTEINE_SENZA_MACRO: list[str] = [p.value for p in Proteina]
 
-    while len(pool) < totale_target:
-        pool.append(random.choice(proteine_chiave))
-    
+
+def genera_pool_proteine_dinamico(frequenza: dict[str, int], ammesse: set[str],
+                                  totale_target: int) -> list[str]:
+    """Una proteina per ogni pasto da riempire, secondo le frequenze residue.
+
+    Se le frequenze non bastano si completa a caso fra le `ammesse`, quelle che
+    l'utente vuole almeno una volta. Non si guarda `frequenza`: li' lo zero puo'
+    anche voler dire "gia' coperta dai pasti bloccati". Senza proteine ammesse
+    il pool resta vuoto.
+    """
+    pool = [prot for prot, qta in frequenza.items() for _ in range(qta)]
+    completamento = sorted(ammesse) if frequenza else PROTEINE_SENZA_MACRO
+    while completamento and len(pool) < totale_target:
+        pool.append(random.choice(completamento))
+
     random.shuffle(pool)
     return pool[:totale_target]
+
 
 # Chiave di uno slot del menu: "lunedi_pranzo". Stessa convenzione usata
 # dal frontend per i pasti bloccati.
@@ -141,8 +150,12 @@ def abbina_contorni(ordine: list[Slot], bisogno: set[Slot],
 
 
 def scegli_contorni(gruppi: list[tuple[Slot, ...]], contorni: list[PiattoDB],
-                    tempo_massimo: int, pranzi_lavoro: set[Slot]) -> dict[Slot, Piatto]:
+                    tempo_massimo: int, pranzi_lavoro: set[Slot],
+                    bloccati: Iterable[Piatto] = ()) -> dict[Slot, Piatto]:
     """Assegna un contorno a ogni gruppo, diverso da gruppo a gruppo finche' possibile.
+
+    I contorni `bloccati` dall'utente contano come gia' usati: riproporli in
+    un altro gruppo li porterebbe oltre le due volte.
 
     Filtri: tempo (applicato al contorno da solo, separato da quello della
     pietanza) e "adatto al lavoro" se il gruppo contiene un pranzo
@@ -150,7 +163,7 @@ def scegli_contorni(gruppi: list[tuple[Slot, ...]], contorni: list[PiattoDB],
     "generico", e togliendo "generico" non ne resterebbe nessuno.
     """
     risultato: dict[Slot, Piatto] = {}
-    usati: set[int] = set()
+    usati = {_chiave_nome(c.nome) for c in bloccati}
     for gruppo in gruppi:
         al_lavoro = bool(set(gruppo) & pranzi_lavoro)
         adatti = [c for c in contorni
@@ -159,92 +172,120 @@ def scegli_contorni(gruppi: list[tuple[Slot, ...]], contorni: list[PiattoDB],
             scelto = _segnaposto("Manca contorno")
         else:
             # Varieta': prima i contorni non ancora usati in questa settimana.
-            nuovi = [c for c in adatti if c.id not in usati] or adatti
+            nuovi = [c for c in adatti if _chiave_nome(c.nome) not in usati] or adatti
             contorno_db = random.choice(nuovi)
-            usati.add(contorno_db.id)
+            usati.add(_chiave_nome(contorno_db.nome))
             scelto = Piatto.model_validate(contorno_db)
         for slot in gruppo:
             risultato[slot] = scelto
     return risultato
 
 
-def _scegli_pietanze(tutti_piatti: list[PiattoDB], richiesta: Richiesta, giorni_nomi: list[str],
+def _chiave_nome(nome: str) -> str:
+    """Il nome con cui si riconosce un piatto gia' usato nella settimana.
+
+    Il nome e non l'id: "Polpettone" di uova e di carne sono due righe
+    dell'archivio, ma nella stessa settimana sembrano lo stesso piatto. Vale
+    anche per i pasti scritti a mano, che hanno tutti lo stesso id sentinella.
+    """
+    return nome.strip().casefold()
+
+
+@dataclass
+class SceltaPietanze:
+    """Sceglie le pietanze una alla volta, ricordando quelle gia' nel menu.
+
+    `pietanze` ha gia' passato i filtri uguali per tutti i pasti (stagione e
+    tempo); "adatto al lavoro" dipende dal pasto e si applica qui.
+    """
+
+    pietanze: list[PiattoDB]
+    # Le proteine che l'utente vuole almeno una volta a settimana.
+    ammesse: set[str]
+    usati: set[str]
+
+    def scegli(self, pool: list[str], al_lavoro: bool) -> PiattoDB | None:
+        """Un piatto per il pasto, o None se nessuna proteina ne ha uno adatto.
+
+        In ordine di preferenza: le proteine ancora previste dalle frequenze
+        (pool), e solo se nessuna ha un piatto adatto le altre ammesse, perche'
+        un piatto in piu' di uova e' meglio di un pasto vuoto. In entrambi i
+        casi prima i piatti nuovi, poi quelli gia' usati: ripetere un piatto e'
+        meglio che superare la frequenza di un'altra proteina, che e' una scelta
+        alimentare.
+
+        Si estrae prima la proteina e poi il piatto: estraendo direttamente fra
+        i piatti vincerebbero le proteine con piu' ricette in archivio.
+        """
+        adatti = [p for p in self.pietanze if p.adatto_al_lavoro or not al_lavoro]
+        nuovi = [p for p in adatti if _chiave_nome(p.nome) not in self.usati]
+        for proteine in (set(pool), self.ammesse):
+            for candidati in (nuovi, adatti):
+                # sorted: l'ordine di un set di stringhe cambia a ogni avvio di
+                # Python, e a parita' di seme il menu non sarebbe riproducibile.
+                possibili = sorted({p.proteina for p in candidati} & proteine)
+                if not possibili:
+                    continue
+                proteina = random.choice(possibili)
+                scelto = random.choice([p for p in candidati if p.proteina == proteina])
+                self.usati.add(_chiave_nome(scelto.nome))
+                return scelto
+        return None
+
+
+def _ripeti_come_avanzo(giorno_prima: str, pranzo: Slot, mappa_pasti: dict[Slot, Piatto],
+                        pool_proteine: list[str]) -> list[tuple[Slot, Slot]]:
+    """Nel 60% dei casi mette il piatto del pranzo anche nel giorno prima.
+
+    Prima si prova il pranzo, poi la cena; se sono occupati, niente avanzo.
+    Restituisce la coppia (dove si cucina, dove si mangia l'avanzo), o nulla.
+    """
+    piatto = mappa_pasti[pranzo]
+    proteina = valore_enum(piatto.proteina)
+    if random.random() >= 0.60 or proteina not in pool_proteine:
+        return []
+    libero = next((s for s in (f"{giorno_prima}_{m}" for m in MOMENTI) if s not in mappa_pasti),
+                  None)
+    if libero is None:
+        return []
+    mappa_pasti[libero] = piatto
+    pool_proteine.remove(proteina)
+    return [(libero, pranzo)]
+
+
+def _scegli_pietanze(scelta: SceltaPietanze, pranzi_lavoro: set[Slot], giorni_nomi: list[str],
                      mappa_pasti: dict[Slot, Piatto], pool_proteine: list[str],
                      ) -> list[tuple[Slot, Slot]]:
     """Riempie mappa_pasti con le pietanze; restituisce le coppie di avanzi.
 
-    E' l'algoritmo storico del generatore, invariato salvo due punti: i
-    contorni sono esclusi esplicitamente dai candidati, e le ripetizioni
-    (avanzi) vengono registrate perche' il contorno possa seguirle.
+    Prima i pranzi lavorativi, dall'ultimo al primo: hanno il vincolo in piu'
+    ("adatto al lavoro"), e il verso all'indietro serve agli avanzi, che si
+    cucinano il giorno prima. Poi tutti gli altri pasti, in ordine.
     """
     legami: list[tuple[Slot, Slot]] = []
-    giorni_lavorativi_nomi = [g.value.replace("ì", "i") for g in richiesta.giorni_lavorativi]
-    stagioni_richieste = [s.value for s in richiesta.stagioni] if richiesta.stagioni else []
-    pietanze = [p for p in tutti_piatti if p.tipologia != Tipologia.CONTORNO.value]
 
-    # 4. LOGICA "LAZY" - PRANZI LAVORATIVI A RITROSO
-    # Posizioni nella settimana dei giorni lavorativi, dall'ultima alla prima.
-    # Prima erano gli indici fissi 4..0 (venerdi'..lunedi'), validi solo per
-    # una settimana che parte di lunedi'.
-    posizioni_lavorative = [i for i, g in enumerate(giorni_nomi) if g in giorni_lavorativi_nomi]
-    for i in reversed(posizioni_lavorative):
-        giorno_corr = giorni_nomi[i]
-        chiave_pranzo = f"{giorno_corr}_pranzo"
+    def riempi(slot: Slot) -> bool:
+        piatto = scelta.scegli(pool_proteine, slot in pranzi_lavoro)
+        if piatto is None:
+            return False
+        mappa_pasti[slot] = Piatto.model_validate(piatto)
+        # Una proteina "di riserva" puo' non essere nel pool: non c'e' nulla da scalare.
+        if piatto.proteina in pool_proteine:
+            pool_proteine.remove(piatto.proteina)
+        return True
 
-        if chiave_pranzo not in mappa_pasti and pool_proteine:
-            prot_scelta = random.choice(list(set(pool_proteine)))
+    for i in reversed(range(len(giorni_nomi))):
+        pranzo = f"{giorni_nomi[i]}_pranzo"
+        if pranzo not in pranzi_lavoro or pranzo in mappa_pasti:
+            continue
+        if riempi(pranzo) and i > 0:
+            legami += _ripeti_come_avanzo(giorni_nomi[i - 1], pranzo, mappa_pasti, pool_proteine)
 
-            candidati = [p for p in pietanze if
-                        p.proteina == prot_scelta and
-                        stagione_compatibile(p.stagione, stagioni_richieste) and
-                        p.tempo <= richiesta.tempo_massimo and
-                        p.adatto_al_lavoro]
-
-            if candidati:
-                piatto_db = random.choice(candidati)
-                # Conversione sicura da DB a Pydantic
-                piatto_pydantic = Piatto.model_validate(piatto_db)
-                mappa_pasti[chiave_pranzo] = piatto_pydantic
-                pool_proteine.remove(prot_scelta)
-
-                # RIPETIZIONE (60%)
-                if random.random() < 0.60 and prot_scelta in pool_proteine:
-                    ripetuto = False
-                    if i > 0:
-                        chiave_prec_p = f"{giorni_nomi[i-1]}_pranzo"
-                        if chiave_prec_p not in mappa_pasti:
-                            mappa_pasti[chiave_prec_p] = piatto_pydantic
-                            pool_proteine.remove(prot_scelta)
-                            legami.append((chiave_prec_p, chiave_pranzo))
-                            ripetuto = True
-
-                    if not ripetuto and i > 0:
-                        chiave_prec_c = f"{giorni_nomi[i-1]}_cena"
-                        if chiave_prec_c not in mappa_pasti:
-                            mappa_pasti[chiave_prec_c] = piatto_pydantic
-                            pool_proteine.remove(prot_scelta)
-                            legami.append((chiave_prec_c, chiave_pranzo))
-
-    # 5. RIEMPIMENTO RIMANENTI
-    for giorno in giorni_nomi:
-        for momento in MOMENTI:
-            chiave = f"{giorno}_{momento}"
-            if chiave not in mappa_pasti and pool_proteine:
-                prot_scelta = random.choice(list(set(pool_proteine)))
-                is_lavoro = (giorno in giorni_lavorativi_nomi and momento == "pranzo")
-
-                candidati = [p for p in pietanze if
-                            p.proteina == prot_scelta and
-                            stagione_compatibile(p.stagione, stagioni_richieste) and
-                            p.tempo <= richiesta.tempo_massimo and
-                            (not is_lavoro or p.adatto_al_lavoro)]
-
-                if candidati:
-                    p_db = random.choice(candidati)
-                    mappa_pasti[chiave] = Piatto.model_validate(p_db)
-                    pool_proteine.remove(prot_scelta)
-                else:
-                    mappa_pasti[chiave] = _segnaposto(f"Manca {prot_scelta}")
+    for slot in slot_in_ordine(giorni_nomi):
+        if slot not in mappa_pasti and not riempi(slot):
+            # Pool vuoto: nessuna proteina ha una frequenza maggiore di zero.
+            mancante = random.choice(sorted(set(pool_proteine)) or ["un piatto"])
+            mappa_pasti[slot] = _segnaposto(f"Manca {mancante}")
     return legami
 
 
@@ -277,13 +318,16 @@ def genera_menu_ordinato(db: Session, richiesta: Richiesta) -> Risposta:
     mappa_pasti = {f"{pb.giorno}_{pb.momento}": pb.piatto for pb in pietanze_bloccate}
 
     frequenza_residua = frequenza_ideale.copy()
-    for pb in pietanze_bloccate:
-        prot = valore_enum(pb.piatto.proteina)
+    # mappa_pasti e non pietanze_bloccate: due blocchi sullo stesso pasto ne
+    # occupano uno solo.
+    for bloccata in mappa_pasti.values():
+        prot = valore_enum(bloccata.proteina)
         if prot in frequenza_residua:
             frequenza_residua[prot] = max(0, frequenza_residua[prot] - 1)
 
-    posti_liberi = 14 - len(pietanze_bloccate)
-    pool_proteine = genera_pool_proteine_dinamico(frequenza_residua, posti_liberi)
+    ammesse = {proteina for proteina, volte in frequenza_ideale.items() if volte}
+    posti_liberi = len(GIORNI) * len(MOMENTI) - len(mappa_pasti)
+    pool_proteine = genera_pool_proteine_dinamico(frequenza_residua, ammesse, posti_liberi)
 
     # date.today() e non datetime.now(UTC): la settimana del menu segue il
     # calendario locale di chi lo usa, non un istante assoluto.
@@ -292,18 +336,26 @@ def genera_menu_ordinato(db: Session, richiesta: Richiesta) -> Risposta:
     # di mercoledi' non esiste (e' l'inizio), mentre quello di lunedi' e'
     # domenica. Conta per gli avanzi, che si cucinano il giorno precedente.
     giorni_nomi = giorni_dal(data_inizio)
-    legami = _scegli_pietanze(tutti_piatti, richiesta, giorni_nomi, mappa_pasti, pool_proteine)
+    pranzi_lavoro = {f"{g.value.replace('ì', 'i')}_pranzo" for g in richiesta.giorni_lavorativi}
+    stagioni = [s.value for s in richiesta.stagioni or []]
+    scelta = SceltaPietanze(
+        pietanze=[p for p in tutti_piatti if p.tipologia != Tipologia.CONTORNO.value
+                  and stagione_compatibile(p.stagione, stagioni)
+                  and p.tempo <= richiesta.tempo_massimo],
+        ammesse=ammesse,
+        usati={_chiave_nome(p.nome) for p in mappa_pasti.values()},
+    )
+    legami = _scegli_pietanze(scelta, pranzi_lavoro, giorni_nomi, mappa_pasti, pool_proteine)
 
     # CONTORNI: dopo le pietanze, perche' dipendono dalla loro tipologia.
     ordine = slot_in_ordine(giorni_nomi)
     senza_contorno = {f"{s.giorno}_{s.momento}" for s in richiesta.senza_contorno or []}
     bisogno = {slot for slot, piatto in mappa_pasti.items()
                if vuole_contorno(piatto) and slot not in contorni_bloccati.keys() | senza_contorno}
-    giorni_lavorativi_nomi = {g.value.replace("ì", "i") for g in richiesta.giorni_lavorativi}
-    pranzi_lavoro = {f"{g}_pranzo" for g in giorni_lavorativi_nomi}
     contorni_db = [p for p in tutti_piatti if p.tipologia == Tipologia.CONTORNO.value]
     mappa_contorni = scegli_contorni(abbina_contorni(ordine, bisogno, legami), contorni_db,
-                                     richiesta.tempo_massimo, pranzi_lavoro)
+                                     richiesta.tempo_massimo, pranzi_lavoro,
+                                     contorni_bloccati.values())
     mappa_contorni.update(contorni_bloccati)
 
     # 6. COSTRUZIONE RISPOSTA: in ogni pasto prima la pietanza, poi il contorno.
@@ -350,6 +402,28 @@ def _scrivi_pasti(db_session: Session, settimana: SettimanaDB, risposta: Rispost
                     salva_ricetta_pasto(db_session, pasto.id, p.ingredienti)
 
 
+class PiattiEliminati(Exception):
+    """Il menu da salvare contiene piatti che in archivio non ci sono piu'."""
+
+    def __init__(self, nomi: list[str]) -> None:
+        super().__init__(f"Non piu' in archivio: {', '.join(nomi)}. "
+                         "Scegli un altro piatto per quei pasti e salva di nuovo.")
+
+
+def _verifica_piatti_esistenti(db: Session, risposta: Risposta) -> None:
+    """Un piatto puo' sparire mentre il menu e' a video (altra scheda, telefono).
+
+    Senza questo controllo la foreign key fermerebbe comunque il salvataggio,
+    ma con un errore generico che non dice quale piatto cambiare.
+    """
+    usati = {p.id: p.nome for g in GIORNI for m in MOMENTI
+             for p in getattr(getattr(risposta.tabella, g), m) if p.id != ID_SEGNAPOSTO}
+    esistenti = {pid for (pid,) in db.query(PiattoDB.id).filter(PiattoDB.id.in_(usati))}
+    mancanti = sorted({nome for pid, nome in usati.items() if pid not in esistenti})
+    if mancanti:
+        raise PiattiEliminati(mancanti)
+
+
 def salva_menu_settimanale(db_session: Session, risposta: Risposta) -> bool:
     """Salva (o sovrascrive) la settimana e RIGENERA la sua lista della spesa.
 
@@ -358,8 +432,10 @@ def salva_menu_settimanale(db_session: Session, risposta: Risposta) -> bool:
 
     Solleva RicettaNonValida (un ingrediente scritto a mano con un'unita'
     diversa da quella del catalogo): e' un errore dell'utente, da mostrargli
-    con un 409, non un "errore nel salvataggio" generico.
+    con un 409, non un "errore nel salvataggio" generico. Lo stesso vale per
+    PiattiEliminati, controllato prima di scrivere qualunque cosa.
     """
+    _verifica_piatti_esistenti(db_session, risposta)
     try:
         settimana = db_session.query(SettimanaDB).filter(
             SettimanaDB.data_inizio == risposta.data_inizio_settimana

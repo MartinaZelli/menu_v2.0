@@ -6,10 +6,16 @@ import circolare. service.py le reimporta, quindi `src.service.GIORNI` e
 `src.service.ID_SEGNAPOSTO` continuano a funzionare.
 """
 
+from typing import Literal, get_args
+
 # Chiavi dei giorni SENZA accento: sono i nomi dei campi di Pasti_settimana e i
-# valori della colonna pasti_salvati.giorno.
-GIORNI: list[str] = ["lunedi", "martedi", "mercoledi", "giovedi", "venerdi", "sabato", "domenica"]
-MOMENTI: list[str] = ["pranzo", "cena"]
+# valori della colonna pasti_salvati.giorno. Come Literal, perche' le richieste
+# con un giorno o un momento inesistente ricevano un 422: accettate, il pasto
+# spariva dal menu ma contava come occupato.
+Giorno = Literal["lunedi", "martedi", "mercoledi", "giovedi", "venerdi", "sabato", "domenica"]
+Momento = Literal["pranzo", "cena"]
+GIORNI: list[str] = list(get_args(Giorno))
+MOMENTI: list[str] = list(get_args(Momento))
 
 # Valore sentinella dei pasti che non corrispondono a un piatto in archivio:
 # i segnaposto "Manca ..." del generatore, i pasti scritti a mano e quelli
