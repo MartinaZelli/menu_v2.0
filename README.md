@@ -391,9 +391,9 @@ se poi, senza aver tolto il blocco, si sceglie un piatto che lo vuole, o se
 togliendo il blocco torna sotto un piatto che lo vuole (non dopo uno scambio o
 una rigenerazione, né se ne è arrivato un altro). Togliendo il blocco torna il
 piatto generato o salvato che stava sotto; se non ce n'è uno, quello scelto
-resta nella cella, e dall'editor «Togli dal menù» la svuota. Le date si scrivono gg/mm/aaaa in
-qualunque lingua del browser; tutte le finestre hanno la X in alto, che resta
-visibile mentre il contenuto scorre.
+resta nella cella, e dall'editor «Togli dal menù» la svuota. Le date si scrivono
+gg/mm/aaaa in qualunque lingua del browser; tutte le finestre hanno la X in alto,
+che resta visibile mentre il contenuto scorre.
 
 **Perché le sonde sono due.** Kubernetes reagisce in modo opposto: se fallisce la
 *liveness* **uccide e riavvia** il container, se fallisce la *readiness* lo toglie
