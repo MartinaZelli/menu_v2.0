@@ -65,7 +65,7 @@
         let selezionata = null;
 
         async function caricaElenco() {
-            const res = await fetch("/menu/settimane");
+            const res = await chiamaServer("/menu/settimane");
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
                 return;
@@ -92,15 +92,26 @@
         async function apriSettimana(dataIso) {
             selezionata = dataIso;
             disegnaElenco();
-            const res = await fetch(`/menu/settimane/${encodeURIComponent(dataIso)}`);
-            if (!res.ok) {
+            const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
+            const settimana = res.ok ? await res.json() : null;
+            // Nel frattempo ne e' stata scelta un'altra: questa risposta e' vecchia.
+            if (dataIso !== selezionata) return;
+            if (!settimana) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
+                selezionata = dataAperta();
+                disegnaElenco();
                 return;
             }
-            disegnaDettaglio(await res.json());
+            disegnaDettaglio(settimana);
         }
 
         let settimanaAperta = null;
+
+        // I pulsanti del dettaglio agiscono sul menu a video, non su quello
+        // cliccato per ultimo nell'elenco, che puo' non essere ancora arrivato.
+        function dataAperta() {
+            return settimanaAperta ? settimanaAperta.data_inizio_settimana : null;
+        }
 
         // Tabella in sola lettura: per modificare si apre nel generatore,
         // che ha gia' blocchi, editor e salvataggio.
@@ -168,8 +179,8 @@
         // viene salvato finche' non si preme "Salva" nel generatore.
         function copiaSuData() {
             const destinazione = document.getElementById("data-copia").value;
-            if (!destinazione || !selezionata) return;
-            const parametri = new URLSearchParams({ settimana: selezionata, data: destinazione });
+            if (!destinazione || !dataAperta()) return;
+            const parametri = new URLSearchParams({ settimana: dataAperta(), data: destinazione });
             location.href = `index.html?${parametri}`;
         }
 
@@ -184,7 +195,7 @@
 
         async function ricetteDellArchivio() {
             if (ricetteArchivio) return ricetteArchivio;
-            const res = await fetch("/menu/ricette");
+            const res = await chiamaServer("/menu/ricette");
             if (!res.ok) throw new Error(await messaggioErrore(res));
             ricetteArchivio = await res.json();
             return ricetteArchivio;
@@ -289,11 +300,11 @@
         // La lista salvata con il menu. Le settimane salvate prima della 1.2.0
         // non ne hanno una: la si crea ora dal menu salvato, una volta sola.
         async function apriListaSpesa() {
-            if (!selezionata) return;
-            const indirizzo = `/menu/settimane/${encodeURIComponent(selezionata)}/lista-spesa`;
-            let res = await fetch(indirizzo);
-            if (res.status === 404) {
-                res = await fetch(indirizzo, { method: "POST" });
+            if (!dataAperta()) return;
+            const indirizzo = `/menu/settimane/${encodeURIComponent(dataAperta())}/lista-spesa`;
+            let res = await chiamaServer(indirizzo);
+            if (res.status === STATO_NON_TROVATO) {
+                res = await chiamaServer(indirizzo, { method: "POST" });
                 if (res.ok) mostraMessaggio("Questo menu non aveva ancora una lista: creata ora.");
             }
             if (!res.ok) {
@@ -304,19 +315,22 @@
         }
 
         async function eliminaSettimana() {
-            if (!selezionata) return;
-            const descrizione = descriviData(dataDaIso(selezionata));
+            const eliminata = dataAperta();
+            if (!eliminata) return;
+            const descrizione = descriviData(dataDaIso(eliminata));
             if (!confirm(`Eliminare il menu dal ${descrizione}? Non si può annullare.`)) return;
 
-            const res = await fetch(`/menu/settimane/${encodeURIComponent(selezionata)}`, { method: "DELETE" });
+            const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(eliminata)}`, { method: "DELETE" });
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
                 return;
             }
             mostraMessaggio(`Menu del ${descrizione} eliminato.`);
-            selezionata = null;
-            settimanaAperta = null;
-            document.getElementById("dettaglio").innerHTML = `<p class="vuoto-grande">Scegli una settimana dall'elenco.</p>`;
+            if (selezionata === eliminata) selezionata = null;
+            if (dataAperta() === eliminata) {
+                settimanaAperta = null;
+                document.getElementById("dettaglio").innerHTML = `<p class="vuoto-grande">Scegli una settimana dall'elenco.</p>`;
+            }
             await caricaElenco();
         }
 

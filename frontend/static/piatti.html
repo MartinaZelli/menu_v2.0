@@ -304,7 +304,7 @@
             const bottone = document.getElementById("btn-salva");
             bottone.disabled = true;  // evita un doppio invio con un doppio clic
             try {
-                const res = await fetch("/menu/aggiungi-piatti", {
+                const res = await chiamaServer("/menu/aggiungi-piatti", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(piatti),
@@ -465,7 +465,7 @@
         let ricette = {};
 
         async function caricaPiatti() {
-            const [resPiatti, resRicette] = await Promise.all([fetch("/menu/elenco-piatti"), fetch("/menu/ricette")]);
+            const [resPiatti, resRicette] = await Promise.all([chiamaServer("/menu/elenco-piatti"), chiamaServer("/menu/ricette")]);
             if (!resPiatti.ok || !resRicette.ok) {
                 mostraMessaggio(await messaggioErrore(resPiatti.ok ? resRicette : resPiatti), "errore");
                 return;
@@ -481,7 +481,7 @@
             if (!confirm(`Eliminare "${piatto ? piatto.nome : id}" dall'archivio?\n`
                          + "Nei menu salvati che lo usano resterà come piatto fuori archivio.")) return;
 
-            const res = await fetch(`/menu/elimina-piatto/${id}`, { method: "DELETE" });
+            const res = await chiamaServer(`/menu/elimina-piatto/${id}`, { method: "DELETE" });
             // L'esito va controllato: un'eliminazione fallita altrimenti sembrerebbe riuscita.
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
@@ -553,7 +553,7 @@
             // intera, quindi cio' che si vede e' cio' che si salva.
             dati.ingredienti = righe;
 
-            const res = await fetch(`/menu/modifica-piatto/${inModifica.id}`, {
+            const res = await chiamaServer(`/menu/modifica-piatto/${inModifica.id}`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(dati),

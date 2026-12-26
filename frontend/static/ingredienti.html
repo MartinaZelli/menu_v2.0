@@ -117,7 +117,7 @@
 
         async function carica() {
             const [resIngredienti, resRicette, resPiatti] = await Promise.all([
-                fetch("/menu/ingredienti"), fetch("/menu/ricette"), fetch("/menu/elenco-piatti"),
+                chiamaServer("/menu/ingredienti"), chiamaServer("/menu/ricette"), chiamaServer("/menu/elenco-piatti"),
             ]);
             for (const res of [resIngredienti, resRicette, resPiatti]) {
                 if (!res.ok) {
@@ -220,7 +220,7 @@
                 errore.textContent = "Il nome non può essere vuoto.";
                 return;
             }
-            const res = await fetch(`/menu/ingredienti/${selezionato.id}`, {
+            const res = await chiamaServer(`/menu/ingredienti/${selezionato.id}`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(dati),
@@ -254,7 +254,7 @@
             if (!selezionato) return;
             const verso = document.getElementById("unisci-verso").value;
             if (!verso) return;
-            const res = await fetch(`/menu/ingredienti/${selezionato.id}/unisci/${encodeURIComponent(verso)}`, { method: "POST" });
+            const res = await chiamaServer(`/menu/ingredienti/${selezionato.id}/unisci/${encodeURIComponent(verso)}`, { method: "POST" });
             if (!res.ok) {
                 document.getElementById("unisci-errore").textContent = await messaggioErrore(res);
                 return;
@@ -270,7 +270,7 @@
         async function elimina(id) {
             const voce = ingredienti.find(i => i.id === id);
             if (!voce || !confirm(`Eliminare "${voce.nome}" dal catalogo?`)) return;
-            const res = await fetch(`/menu/ingredienti/${id}`, { method: "DELETE" });
+            const res = await chiamaServer(`/menu/ingredienti/${id}`, { method: "DELETE" });
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
                 return;

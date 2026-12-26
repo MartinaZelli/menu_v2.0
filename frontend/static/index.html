@@ -45,6 +45,9 @@
         #modal-editor .spunta-archivio { font-weight: normal; display: flex; gap: 6px; align-items: center; }
         #modal-editor .errore { color: var(--errore); font-size: 0.85em; min-height: 1em; margin-bottom: 6px; }
         #persone { width: 70px; }
+        /* Vuoto resta nella pagina ma senza riquadro: un lettore di schermo
+           annuncia il testo solo se il contenitore c'era gia'. */
+        #avviso-versioni:not(:empty) { padding: 8px 10px; border: 1px solid #8a5a00; border-left-width: 5px; border-radius: 4px; background: #fff3cd; color: #5c3d00; font-size: 0.9em; font-weight: bold; }
         .overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.4); z-index: 999; backdrop-filter: blur(2px); }
 
         @media (max-width: 700px) {
@@ -90,7 +93,7 @@
         </div>
         <div class="filter-group">
             <label for="persone">Persone</label>
-            <input type="number" id="persone" min="1" max="20" value="2" onchange="cambiaPersoneSettimana()">
+            <input type="number" id="persone" min="1" max="20" value="2" onchange="renderTable()">
         </div>
         <div class="pulsanti">
             <button onclick="generaMenu()">✨ Genera</button>
@@ -114,12 +117,12 @@
         <div class="corpo-finestra">
         <div class="filter-group" style="margin-bottom: 10px;">
             <label for="edit-nome">Cosa vuoi mangiare?</label>
-            <input type="text" id="edit-nome" list="suggerimenti" placeholder="Scrivi o scegli dall'archivio" oninput="aggiornaEditorPerNome()">
+            <input type="text" id="edit-nome" list="suggerimenti" placeholder="Scrivi o scegli dall'archivio" oninput="aggiornaEditorPerNome()" aria-describedby="avviso-versioni">
             <datalist id="suggerimenti"></datalist>
         </div>
         <div class="filter-group" id="gruppo-proteina" style="margin-bottom: 15px;">
             <label for="edit-proteina">Fonte Proteica</label>
-            <select id="edit-proteina" onchange="proteinaScelta = this.value">
+            <select id="edit-proteina" onchange="proteinaScelta = this.value" aria-describedby="avviso-versioni">
                 <option value="">Non specificata</option>
                 <option value="carne bianca">Carne Bianca</option>
                 <option value="carne rossa">Carne Rossa</option>
@@ -128,6 +131,7 @@
                 <option value="uova">Uova</option>
                 <option value="latticini">Latticini</option>
             </select>
+            <div id="avviso-versioni" role="status"></div>
         </div>
         <div id="nota-archivio" class="nota"></div>
         <div id="sezione-a-mano">
@@ -182,6 +186,8 @@
         let dataCorrente = null;
         let dataOrigine = null;
         let presenze = {};
+        // Il contenuto dell'ultimo menu salvato o aperto (vedi firmaMenu).
+        let firmaSalvata = null;
 
         window.onload = async () => {
             document.getElementById("contenitore-data").innerHTML = htmlCampoData("data-inizio");
@@ -209,6 +215,10 @@
             renderTable();
             aggiornaBanner();
             VISTA_COMPATTA.addEventListener("change", renderTable);
+            // Qui e non subito: firmaMenu legge il campo data, appena creato.
+            window.addEventListener("beforeunload", evento => {
+                if (haModificheNonSalvate()) evento.preventDefault();
+            });
             await Promise.all([caricaArchivio(), caricaCatalogo()]);
         };
 
@@ -264,7 +274,7 @@
         // Apre una settimana salvata come menu corrente: si puo' bloccare,
         // rigenerare e risalvare. Cambiando la data diventa una copia.
         async function caricaSettimanaSalvata(dataIso) {
-            const res = await fetch(`/menu/settimane/${encodeURIComponent(dataIso)}`);
+            const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
                 return false;
@@ -275,6 +285,7 @@
             ultimoMenuServer = settimana.tabella;
             document.getElementById("persone").value = settimana.persone;
             presenze = Object.fromEntries(settimana.presenze.map(p => [`${p.giorno}_${p.momento}`, p.persone]));
+            firmaSalvata = firmaMenu(menuAVideo());
             return true;
         }
 
@@ -475,14 +486,6 @@
             renderTable();
         }
 
-        function cambiaPersoneSettimana() {
-            // Le eccezioni uguali al nuovo valore non sono piu' eccezioni.
-            for (const [chiave, persone] of Object.entries(presenze)) {
-                if (persone === personeSettimana()) delete presenze[chiave];
-            }
-            renderTable();
-        }
-
         function rigaPersone(giorno, momento) {
             const persone = personeDelPasto(giorno, momento);
             const diverso = persone !== personeSettimana();
@@ -523,8 +526,12 @@
         let pastoAperto = null;
 
         async function caricaArchivio() {
-            const res = await fetch("/menu/elenco-piatti");
-            if (res.ok) archivio = await res.json();
+            const res = await chiamaServer("/menu/elenco-piatti");
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return;
+            }
+            archivio = await res.json();
         }
 
         function piattiPerRuolo(ruolo) {
@@ -558,12 +565,18 @@
             document.getElementById("edit-tipologia").value = ruolo === "contorno" ? "contorno" : "unico";
             document.getElementById("edit-contorno").checked = true;
             aggiornaSpuntaContorno(document.getElementById("edit-tipologia"), document.getElementById("edit-contorno"));
+            document.getElementById("edit-stagione").value = "generico";
+            const tempo = document.getElementById("edit-tempo");
+            tempo.value = tempo.defaultValue;
+            document.getElementById("edit-lavoro").checked = false;
             document.getElementById("edit-errore").textContent = "";
+            document.getElementById("avviso-versioni").textContent = "";
             mostraCampiArchivio();
-            aggiornaEditorPerNome();
 
             document.getElementById("modal-editor").style.display = "block";
             document.getElementById("overlay").style.display = "block";
+            // Con la finestra gia' visibile, perche' l'avviso sia annunciato.
+            aggiornaEditorPerNome();
             document.getElementById("edit-nome").focus();
         }
 
@@ -637,10 +650,13 @@
             // I contorni non hanno una proteina: il campo serve solo fra omonimi.
             document.getElementById("gruppo-proteina").style.display =
                 ruolo === "contorno" && varianti.length < 2 ? "none" : "";
-            const scegliVariante = varianti.length > 1
-                ? ` Ne esistono ${varianti.length} versioni: controlla la fonte proteica.` : "";
+            const avviso = varianti.length > 1
+                ? `⚠️ Ne esistono ${varianti.length} versioni: controlla la fonte proteica.` : "";
+            const riquadro = document.getElementById("avviso-versioni");
+            // Riscritto solo se cambia: altrimenti verrebbe riletto a ogni tasto.
+            if (riquadro.textContent !== avviso) riquadro.textContent = avviso;
             document.getElementById("nota-archivio").textContent = varianti.length
-                ? `📚 Piatto dell'archivio: gli ingredienti sono quelli della sua ricetta (Gestione piatti).${scegliVariante}`
+                ? "📚 Piatto dell'archivio: gli ingredienti sono quelli della sua ricetta (Gestione piatti)."
                 : "";
         }
 
@@ -704,8 +720,11 @@
         }
 
         // Sbloccando torna la pietanza di prima, e con lei il contorno tolto.
+        // Se sotto il blocco non c'e' un piatto, quello scelto resta nella cella.
         function togliBlocco(indice) {
             const [blocco] = pastiBloccati.splice(indice, 1);
+            const sotto = pastoDellaCella(blocco.giorno, blocco.momento, blocco.ruolo).pasto;
+            if (blocco.piatto && (!sotto || eSegnapostoManca(sotto))) scriviCella(blocco, blocco.piatto, false);
             const contorno = contorniTolti.get(blocco);
             if (contorno) rimettiContorno(blocco.giorno, blocco.momento, contorno);
         }
@@ -725,7 +744,7 @@
                 vuole_contorno: contornoPerNuovoPiatto(document.getElementById("edit-contorno")),
                 ingredienti,
             };
-            const res = await fetch("/menu/aggiungi-piatti", {
+            const res = await chiamaServer("/menu/aggiungi-piatti", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify([nuovo]),
@@ -824,8 +843,12 @@
         // modificando) lo sovrascriverebbe: meglio chiedere prima.
         async function confermaSovrascrittura(dataIso) {
             if (dataIso === dataOrigine) return true;
-            const res = await fetch(`/menu/settimane/${encodeURIComponent(dataIso)}`);
-            if (res.status === 404) return true;
+            const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
+            if (res.status === STATO_NON_TROVATO) return true;
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return false;
+            }
             return confirm(`Esiste già un menu salvato dal ${descriviData(dataDaIso(dataIso))}. Sovrascriverlo?`);
         }
 
@@ -856,17 +879,40 @@
             };
         }
 
+        function haPasti(menu) {
+            return GIORNI_KEY.some(g => MOMENTI.some(m => menu.tabella[g][m].length > 0));
+        }
+
+        // Solo cio' che il salvataggio registra, in un ordine fisso: lo stesso
+        // piatto ripreso dall'archivio non e' una modifica.
+        function firmaMenu(menu) {
+            const pasti = GIORNI_KEY.flatMap(g => MOMENTI.flatMap(m => menu.tabella[g][m].map(p => {
+                const ricetta = p.id === ID_SEGNAPOSTO ? p.ingredienti ?? [] : [];
+                return [g, m, p.ruolo, p.id, p.nome, p.proteina ?? null,
+                        ricetta.map(r => [r.nome, r.quantita ?? null, r.unita, Boolean(r.dispensa)])];
+            })));
+            const eccezioni = menu.presenze.filter(p => p.persone !== menu.persone)
+                .map(p => `${p.giorno}_${p.momento}_${p.persone}`).sort();
+            return JSON.stringify([menu.data_inizio_settimana, menu.persone, pasti, eccezioni]);
+        }
+
+        // Senza pasti non c'e' nulla da perdere.
+        function haModificheNonSalvate() {
+            const menu = menuAVideo();
+            return haPasti(menu) && firmaMenu(menu) !== firmaSalvata;
+        }
+
         // Salva il menu (e con lui la sua lista della spesa, che il server
         // rigenera nella stessa transazione). true se riuscito.
         async function salvaSuServer() {
-            if (!ultimoMenuServer) {
-                mostraMessaggio("Genera prima un menu per poterlo salvare!", "errore");
+            const menu = menuAVideo();
+            if (!haPasti(menu)) {
+                mostraMessaggio("Aggiungi o genera almeno un piatto per salvare il menu.", "errore");
                 return false;
             }
-            const menu = menuAVideo();
             try {
                 if (!(await confermaSovrascrittura(menu.data_inizio_settimana))) return false;
-                const res = await fetch("/menu/salva", {
+                const res = await chiamaServer("/menu/salva", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(menu),
@@ -878,6 +924,7 @@
                 // Da qui in poi si sta modificando il menu appena salvato:
                 // l'indirizzo lo riflette, cosi' un ricaricamento riapre questo.
                 dataOrigine = menu.data_inizio_settimana;
+                firmaSalvata = firmaMenu(menu);
                 history.replaceState(null, "", `?settimana=${dataOrigine}`);
                 aggiornaBanner();
                 return true;
@@ -898,7 +945,7 @@
         // un menu salvato, e cosi' la si ritrova riaprendo la settimana.
         async function creaListaSpesa() {
             if (!(await salvaSuServer())) return;
-            const res = await fetch(`/menu/settimane/${encodeURIComponent(dataOrigine)}/lista-spesa`);
+            const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataOrigine)}/lista-spesa`);
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
                 return;
@@ -912,6 +959,8 @@
                 mostraMessaggio("Seleziona almeno una stagione.", "errore");
                 return;
             }
+            if (haModificheNonSalvate()
+                && !confirm("Ci sono modifiche non salvate: i pasti non bloccati vengono sostituiti. Continuare?")) return;
             const corpo = {
                 stagioni: stagioni,
                 tempo_massimo: parseInt(document.getElementById("tempo-massimo").value, 10),
@@ -923,7 +972,7 @@
             };
 
             try {
-                const res = await fetch("/menu", {
+                const res = await chiamaServer("/menu", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(corpo),
@@ -946,6 +995,9 @@
 
         // Svuota tutto: menu corrente, blocchi e collegamento allo storico.
         function resetMenu() {
+            if (haModificheNonSalvate()
+                && !confirm("Ci sono modifiche non salvate: svuotando si perdono. Continuare?")) return;
+            firmaSalvata = null;
             pastiBloccati = [];
             presenze = {};
             ultimoMenuServer = null;
