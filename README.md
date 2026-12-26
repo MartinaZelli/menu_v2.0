@@ -354,7 +354,8 @@ Documentazione delle API, per chi le usa da un'altra applicazione:
 
 ReDoc è spento: `/redoc` non sarebbe instradato. L'API **non ha
 autenticazione**: un'altra applicazione la chiama direttamente (nel cluster dal
-Service `menu:8000`, da fuori attraverso l'Ingress su `/menu/...`).
+Service `menu:8000`, se una NetworkPolicy lo ammette; da fuori attraverso
+l'Ingress su `/menu/...`).
 
 **CORS non è abilitato**: le pagine stanno sulla stessa origine delle API e non
 ne hanno bisogno. Il JavaScript di un altro sito non può leggere le risposte né
