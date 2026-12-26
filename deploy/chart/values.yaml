@@ -225,7 +225,7 @@ controllers:
           type: RuntimeDefault
     containers:
       app:
-        image:
+        image: &mysqlImage
           repository: mysql
           # 8.4 e' la LTS (supportata fino al 2032-04-30); la 8.0 e' a fine
           # vita dal 2026-04-30. Tag completo: l'aggiornamento e' una scelta.
@@ -328,10 +328,7 @@ controllers:
       app:
         # La stessa immagine del server: mysqldump della stessa versione, e
         # gia' presente sul nodo.
-        image:
-          repository: mysql
-          tag: 8.4.13
-          pullPolicy: IfNotPresent
+        image: *mysqlImage
         env:
           DB_HOST: '{{ include "bjw-s.common.lib.chart.names.fullname" . }}-mysql'
           # mysqldump legge la password da qui: cosi' non compare mai negli
@@ -379,8 +376,11 @@ controllers:
             done
 
             # --no-tablespaces: l'utente menu non ha il privilegio PROCESS.
-            timeout "$BACKUP_TIMEOUT" mysqldump -h "$DB_HOST" -u menu \
-              --single-transaction --no-tablespaces menu | gzip > "$provvisorio"
+            if ! timeout "$BACKUP_TIMEOUT" mysqldump -h "$DB_HOST" -u menu \
+              --single-transaction --no-tablespaces menu | gzip > "$provvisorio"; then
+              echo "ERRORE: dump fallito o non finito entro $BACKUP_TIMEOUT secondi" >&2
+              exit 1
+            fi
 
             # Un file troncato puo' superare gzip -t: conta anche che mysqldump
             # abbia scritto la sua riga finale.
@@ -388,6 +388,13 @@ controllers:
             ultima=$(zcat "$provvisorio" | tail -n 1)
             if [[ $ultima != "-- Dump completed"* ]]; then
               echo "ERRORE: dump incompleto" >&2
+              exit 1
+            fi
+            # Un database vuoto da' un dump "completo": tenerlo farebbe
+            # scadere, una notte alla volta, quelli che contengono i dati.
+            tabelle=$(zcat "$provvisorio" | grep -c '^CREATE TABLE ' || true)
+            if (( tabelle == 0 )); then
+              echo "ERRORE: il dump non contiene nessuna tabella" >&2
               exit 1
             fi
             sync "$provvisorio"
