@@ -672,11 +672,14 @@ separazione) e `popola_db.py` lanciato da un Job.
   cluster sovrascrive `ingress.main.hosts`, deve riportarli tutti e quattro;
 - un Secret `menu-secrets` (chiavi `root-password`, `db-password`) che il
   chart **non** crea: lo fornisce il cluster, cifrato con SOPS;
+- un CronJob `menu-backup`, spento di default: vedi
+  [Backup del database](#backup-del-database);
 - le NetworkPolicy, che il chart **non** crea: senza, ogni pod del cluster
   può chiamare il backend saltando l'Ingress (e la sua autenticazione) e
   aprire connessioni a MySQL. Le fornisce il cluster e devono lasciar passare
-  solo l'Ingress controller verso `menu` e `menu-frontend`, e solo il pod
-  `menu` verso MySQL.
+  solo l'Ingress controller verso `menu` e `menu-frontend`, e verso MySQL solo
+  il pod `menu` e, quando il backup è acceso, il pod del backup (etichetta
+  `app.kubernetes.io/controller: backup`).
 
 Immagini e chart si pubblicano **pubblicando una GitHub release**: dopo il
 merge su `main` si crea il tag `vX.Y.Z` (ammesso un suffisso di prerelease,
@@ -726,6 +729,202 @@ Un piatto nuovo nel dataset = una revisione nuova. Una colonna nuova in un
 modello = una revisione nuova: il test
 `test_lo_schema_delle_migrazioni_coincide_con_i_modelli_orm` fallisce finché
 non c'è.
+
+### Backup del database
+
+Si accende nei valori del chart (nel homelab, sotto `spec.values`
+dell'HelmRelease):
+
+```yaml
+backup:
+  enabled: true
+  schedule: "0 3 * * *"  # ora di Europe/Rome
+  keep: 30               # quanti dump riusciti tenere
+```
+
+Ogni notte il CronJob `menu-backup` scrive un `menu-<data e ora UTC>.sql.gz` sul
+volume `menu-backup` e, **solo se il dump è completo**, cancella i più vecchi
+oltre `keep`. Il limite è un numero di dump e non di giorni: se il backup smette
+di funzionare, le copie vecchie restano. Il volume è conservato anche se il
+chart viene disinstallato.
+
+`persistence.backup.storageClass` e `.size` si scelgono **prima della prima
+accensione**. Con `local-path` cambiare `size` dopo fa fallire l'upgrade (`only
+dynamically provisioned pvc can be resized`); una `storageClass` inesistente
+lascia MySQL `Pending` e l'app ferma (i dati restano intatti). Per recuperare
+(con Flux, prima sospendi l'HelmRelease):
+
+```bash
+helm rollback menu -n menu
+kubectl -n menu delete pod menu-mysql-0          # non si sostituisce da solo
+# cancella il volume dei backup SOLO se è Pending: se è Bound contiene i dump
+[[ $(kubectl -n menu get pvc menu-backup -o jsonpath='{.status.phase}') == Pending ]] &&
+  kubectl -n menu delete pvc menu-backup
+```
+
+Poi correggi i valori e rifai l'upgrade. **Il PVC `menu-mysql-data` non va mai
+toccato**: è il database.
+
+⚠️ Il volume sta sullo stesso disco del database: protegge dagli errori, **non
+dalla rottura del disco**. La copia fuori dal nodo non è compito del chart: la
+farà [homelab#28](https://github.com/Orfeo42/homelab/issues/28) per tutte le
+applicazioni, e nel frattempo una copia quotidiana va su un PC di casa.
+
+Da sapere prima di accenderlo:
+
+- accenderlo (o spegnerlo) **riavvia MySQL una volta**, perché anche lui monta
+  il volume, in sola lettura: serve a elencare e ripristinare i dump;
+- se il cluster filtra il traffico verso MySQL con una NetworkPolicy, va ammesso
+  anche il pod con etichetta `app.kubernetes.io/controller: backup`.
+
+#### Backup a mano
+
+Utile prima di un aggiornamento che contiene una migrazione:
+
+```bash
+JOB=backup-a-mano-$(date +%s)
+kubectl -n menu create job --from=cronjob/menu-backup "$JOB"
+kubectl -n menu wait --for=condition=complete "job/$JOB" --timeout=15m
+kubectl -n menu logs "job/$JOB"   # deve finire con "Backup riuscito: ..."
+```
+
+Se il Job fallisce, `wait` non se ne accorge e resta in attesa fino al timeout:
+guarda `kubectl -n menu get job` da un altro terminale.
+
+#### Capire se è fallito
+
+Nessuno avvisa: va guardato.
+
+```bash
+# data dell'ultimo backup riuscito
+kubectl -n menu get cronjob menu-backup -o jsonpath='{.status.lastSuccessfulTime}{"\n"}'
+kubectl -n menu get jobs
+kubectl -n menu logs job/NOME-DEL-JOB
+```
+
+Kubernetes tiene solo gli ultimi 3 Job falliti. Se un Job supera i 15 minuti
+in tutto viene interrotto e i suoi log vanno persi.
+
+#### Ripristino
+
+⚠️ **Se il volume di MySQL è andato perso**, il pod riparte vuoto, `migrate`
+ricrea tabelle e piatti iniziali e il backup notturno **riesce, ma senza i tuoi
+dati**: in 30 notti i dump buoni sparirebbero. La prima cosa da fare è sempre il
+passo 1, e il dump da scegliere è di **prima del guasto**, mai "l'ultimo".
+
+**1. Ferma il backup e Flux.** Con Flux attivo il chart tornerebbe alla
+configurazione normale a metà del lavoro (senza Flux salta la prima riga).
+
+```bash
+flux suspend helmrelease menu -n menu
+kubectl -n menu patch cronjob menu-backup -p '{"spec":{"suspend":true}}'
+```
+
+**2. Scegli il dump.** I nomi sono in ora UTC.
+
+```bash
+kubectl -n menu exec menu-mysql-0 -- ls -l /backup
+F=menu-20261226T020000Z.sql.gz   # quello scelto
+```
+
+Per controllare che contenga i tuoi dati, caricalo in un database di prova e
+conta le righe (piatti iniziali a parte, `settimane` e `pasti_salvati` sono i
+menu salvati da te):
+
+```bash
+kubectl -n menu exec menu-mysql-0 -- bash -c '
+  set -euo pipefail
+  export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+  mysql -uroot -e "DROP DATABASE IF EXISTS menu_prova; CREATE DATABASE menu_prova"
+  zcat "/backup/$1" | mysql -uroot menu_prova
+  for t in piatti settimane pasti_salvati liste_spesa; do
+    echo "$t: $(mysql -uroot -N menu_prova -e "SELECT COUNT(*) FROM $t")"
+  done
+  mysql -uroot -e "DROP DATABASE menu_prova"
+' -- "$F"
+```
+
+**3. Metti da parte sul PC il dump scelto e lo stato attuale**, anche se
+rovinato: il passo 5 lo cancella.
+
+```bash
+kubectl -n menu exec menu-mysql-0 -- cat "/backup/$F" > "$F"
+kubectl -n menu exec menu-mysql-0 -- bash -c 'MYSQL_PWD="$MYSQL_PASSWORD" \
+  mysqldump --single-transaction --no-tablespaces -u menu menu' | gzip > stato-attuale.sql.gz
+# entrambe le ultime righe devono iniziare con "-- Dump completed"
+zcat "$F" | tail -n 1
+zcat stato-attuale.sql.gz | tail -n 1
+```
+
+**Non andare avanti senza aver visto le due righe**: una copia può essere troncata
+anche se il comando non ha segnalato errori. Se manca per `$F`, rifai la copia o
+scegli un altro dump. Se manca per lo stato attuale, riprova; può dipendere dal
+database rovinato, e allora decidi sapendo che dopo il passo 5 non si torna
+indietro.
+
+**4. Ferma l'app.**
+
+```bash
+kubectl -n menu scale deployment menu --replicas=0
+kubectl -n menu wait --for=delete pod -l app.kubernetes.io/controller=menu --timeout=2m
+```
+
+**5. Ripristina.** Il database viene svuotato prima: altrimenti le tabelle nate
+dopo il dump resterebbero, e la migrazione che le crea fallirebbe. Se il comando
+si interrompe il database è a metà: **rilancialo per intero**.
+
+```bash
+kubectl -n menu exec menu-mysql-0 -- bash -c '
+  set -euo pipefail
+  export MYSQL_PWD="$MYSQL_PASSWORD"
+  gzip -t "/backup/$1"
+  mysql -u menu -e "DROP DATABASE IF EXISTS menu; CREATE DATABASE menu"
+  zcat "/backup/$1" | mysql -u menu menu
+  echo "RIPRISTINO COMPLETATO"
+' -- "$F"
+```
+
+Se il volume dei backup non c'è più e hai solo una copia sul PC (qui `$F`), il
+dump si passa dallo standard input. Controlla prima che sia intero: l'ultima riga
+deve iniziare con `-- Dump completed`.
+
+```bash
+zcat "$F" | tail -n 1
+kubectl -n menu exec -i menu-mysql-0 -- bash -c '
+  set -euo pipefail
+  export MYSQL_PWD="$MYSQL_PASSWORD"
+  mysql -u menu -e "DROP DATABASE IF EXISTS menu; CREATE DATABASE menu"
+  zcat | mysql -u menu menu
+  echo "RIPRISTINO COMPLETATO"
+' < "$F"
+```
+
+**6. Riavvia.** All'avvio `migrate` porta lo schema del dump alla versione
+dell'app.
+
+Se stai ripristinando **per colpa di una migrazione**, non eseguire ancora
+questi due comandi: la rieseguiresti. Riporta prima il chart alla versione
+precedente nel repository del cluster e controlla che Flux l'abbia letta: la
+colonna `REVISION` di `flux get source oci menu -n menu` deve mostrare la
+versione vecchia (per non aspettare l'intervallo: `flux reconcile kustomization
+apps --with-source`). Solo allora lancia `flux resume helmrelease menu -n menu`,
+altrimenti Flux potrebbe ritentare la versione nuova sul database. Quando `flux
+get helmrelease -n menu` mostra installata quella vecchia, esegui i due comandi.
+
+I passi con Flux non sono stati provati sul cluster vero.
+
+```bash
+kubectl -n menu scale deployment menu --replicas=1
+kubectl -n menu rollout status deployment menu
+```
+
+**7. Riaccendi il backup e Flux**, solo dopo aver controllato dall'app che i
+dati ci sono.
+
+```bash
+kubectl -n menu patch cronjob menu-backup -p '{"spec":{"suspend":false}}'
+flux resume helmrelease menu -n menu
+```
 
 ### Immagine `:v2` del laboratorio
 
