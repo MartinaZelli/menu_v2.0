@@ -682,23 +682,32 @@
             const blocco = { giorno, momento, ruolo, piatto };
             pastiBloccati.push(blocco);
             if (ruolo === "pietanza") {
-                // Cambiando piu' volte si ricorda il contorno di partenza.
+                // Cambiando piu' volte si ricorda il contorno di partenza, finche'
+                // non torna nella cella: da li' in poi e' un contorno come gli altri.
                 const tolto = togliContornoGenerato(giorno, momento, prima, piatto);
-                if (giaTolto || tolto) contorniTolti.set(blocco, giaTolto || tolto);
+                const ricordato = giaTolto || tolto;
+                if (ricordato && !(vuoleContorno(piatto) && rimettiContorno(giorno, momento, ricordato))) {
+                    contorniTolti.set(blocco, ricordato);
+                }
             }
             chiudiEditor();
             renderTable();
         }
 
-        // Sbloccando torna la pietanza di prima, e con lei il contorno tolto se
-        // nel frattempo la cella non ne ha avuto un altro.
+        // Rimette il contorno tolto se nel frattempo la cella non ne ha avuto un
+        // altro (o "nessun contorno"). true se l'ha rimesso.
+        function rimettiContorno(giorno, momento, contorno) {
+            const cella = pastoDellaCella(giorno, momento, "contorno");
+            if (cella.pasto || cella.nessuno) return false;
+            scriviCella({ giorno, momento, ruolo: "contorno" }, contorno, false);
+            return true;
+        }
+
+        // Sbloccando torna la pietanza di prima, e con lei il contorno tolto.
         function togliBlocco(indice) {
             const [blocco] = pastiBloccati.splice(indice, 1);
             const contorno = contorniTolti.get(blocco);
-            if (!contorno) return;
-            const { giorno, momento } = blocco;
-            const cella = pastoDellaCella(giorno, momento, "contorno");
-            if (!cella.pasto && !cella.nessuno) scriviCella({ giorno, momento, ruolo: "contorno" }, contorno, false);
+            if (contorno) rimettiContorno(blocco.giorno, blocco.momento, contorno);
         }
 
         // Crea il piatto in archivio (con la sua ricetta) e restituisce il
