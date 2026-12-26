@@ -323,7 +323,7 @@
 
         const RUOLI = ["pietanza", "contorno"];
 
-        // Blocco di una pietanza -> contorno generato che ha fatto togliere. Fuori
+        // Blocco di una pietanza -> contorno che ha fatto togliere. Fuori
         // dal blocco per non finire nella richiesta di generazione.
         let contorniTolti = new WeakMap();
 
@@ -355,19 +355,7 @@
         // messo nella cella, o null se sotto non ce n'e' uno.
         function pastoCheTorna(giorno, momento, ruolo) {
             const sotto = pastoNellaTabella(giorno, momento, ruolo);
-            if (!sotto || eSegnapostoManca(sotto) || messiAMano.has(sotto)) return null;
-            return nascostoENonVoluto(giorno, momento, ruolo) ? null : sotto;
-        }
-
-        // Un contorno rimasto sotto il blocco di un altro (o di "nessun
-        // contorno") non deve ricomparire se la pietanza non lo vuole.
-        function nascostoENonVoluto(giorno, momento, ruolo) {
-            const indice = trovaBlocco(giorno, momento, ruolo);
-            const sotto = pastoNellaTabella(giorno, momento, ruolo);
-            if (ruolo !== "contorno" || indice === -1 || !sotto || messiAMano.has(sotto)) return false;
-            const sopra = pastiBloccati[indice].piatto;
-            if (sopra && sopra.id === sotto.id && sopra.nome === sotto.nome) return false;
-            return !vuoleContorno(pastoDellaCella(giorno, momento, "pietanza").pasto);
+            return sotto && !eSegnapostoManca(sotto) && !messiAMano.has(sotto) ? sotto : null;
         }
 
         function siPuoTogliere(giorno, momento, ruolo) {
@@ -376,8 +364,10 @@
         }
 
         // Il server restituisce copie dei piatti bloccati: il segno va rimesso.
-        function segnaBloccatiAMano() {
-            for (const { giorno, momento, ruolo, piatto } of pastiBloccati) {
+        // Solo per quelli inviati: un blocco aggiunto durante l'attesa sta sopra
+        // un piatto del server, che e' un altro.
+        function segnaBloccatiAMano(inviati) {
+            for (const { giorno, momento, ruolo, piatto } of inviati) {
                 const copia = pastoNellaTabella(giorno, momento, ruolo);
                 if (copia && messiAMano.has(piatto)) messiAMano.add(copia);
             }
@@ -485,27 +475,32 @@
         }
 
         // Scambiando due pietanze di cui una sola vuole il contorno, il contorno
-        // la segue; se la destinazione e' occupata sparisce, per non restare sotto
-        // chi non lo vuole. Un contorno bloccato e un "nessun contorno" sono
-        // scelte dell'utente e restano dove sono.
+        // la segue, anche se coperto da un blocco; se la destinazione e' occupata
+        // sparisce, per non restare sotto chi non lo vuole. Uno bloccato
+        // dall'utente resta dov'e'.
         function spostaContorno(da, a) {
             const [vuoleDa, vuoleA] = [da, a].map(c => vuoleContorno(pastoDellaCella(c.giorno, c.momento, "pietanza").pasto));
             if (vuoleDa === vuoleA) return;
             const [partenza, arrivo] = (vuoleDa ? [da, a] : [a, da]).map(c => ({ ...c, ruolo: "contorno" }));
-            const contorno = pastoDellaCella(partenza.giorno, partenza.momento, "contorno");
-            const occupato = pastoDellaCella(arrivo.giorno, arrivo.momento, "contorno");
-            if (!contorno.pasto || contorno.bloccato) return;
-            if (!occupato.pasto && !occupato.nessuno) scriviCella(arrivo, contorno.pasto, false);
-            scriviCella(partenza, null, false);
+            const contorno = pastoNellaTabella(partenza.giorno, partenza.momento, "contorno");
+            const { pasto, bloccato } = pastoDellaCella(partenza.giorno, partenza.momento, "contorno");
+            if (!contorno || (bloccato && pasto?.id === contorno.id && pasto.nome === contorno.nome)) return;
+            if (!pastoNellaTabella(arrivo.giorno, arrivo.momento, "contorno")) scriviNellaTabella(arrivo, contorno);
+            scriviNellaTabella(partenza, null);
         }
 
         // Mette un piatto (o nessuno) in una cella, bloccato o no. Un piatto
         // bloccato vive in pastiBloccati, uno libero nella tabella del server:
         // si aggiornano entrambi, cosi' la cella non mostra un piatto vecchio.
-        function scriviCella({ giorno, momento, ruolo }, pasto, bloccato) {
-            const indice = trovaBlocco(giorno, momento, ruolo);
+        function scriviCella(cella, pasto, bloccato) {
+            const indice = trovaBlocco(cella.giorno, cella.momento, cella.ruolo);
             if (indice !== -1) pastiBloccati.splice(indice, 1);
-            if (pasto && bloccato) pastiBloccati.push({ giorno, momento, ruolo, piatto: pasto });
+            if (pasto && bloccato) pastiBloccati.push({ ...cella, piatto: pasto });
+            scriviNellaTabella(cella, pasto);
+        }
+
+        // Solo la tabella: cio' che sta sotto, senza toccare i blocchi.
+        function scriviNellaTabella({ giorno, momento, ruolo }, pasto) {
             if (!ultimoMenuServer) {
                 ultimoMenuServer = Object.fromEntries(GIORNI_KEY.map(g => [g, { pranzo: [], cena: [] }]));
             }
@@ -731,16 +726,19 @@
             };
         }
 
-        // Il contorno generato va tolto se la nuova pietanza non lo vuole. Uno
-        // bloccato resta. Si toglie solo se la pietanza di prima lo voleva: i
-        // lucchetti non si salvano, e accanto alle altre si considera messo a mano.
+        // Il contorno va tolto quando la pietanza diventa una che non lo vuole,
+        // anche se ora e' coperto da un altro blocco: quello bloccato resta a
+        // video. Si toglie solo se lo volevano sia la pietanza di prima sia quella
+        // che sta sotto: i lucchetti non si salvano, e accanto alle altre il
+        // contorno si considera messo a mano.
         // Con lo stesso id il piatto non e' cambiato, anche se l'elenco e' vecchio.
         function togliContornoGenerato(giorno, momento, prima, dopo) {
             if (!vuoleContorno(prima) || vuoleContorno(dopo) || prima.id === dopo.id) return null;
-            if (!ultimoMenuServer || trovaBlocco(giorno, momento, "contorno") !== -1) return null;
-            const { pasto } = pastoDellaCella(giorno, momento, "contorno");
-            scriviCella({ giorno, momento, ruolo: "contorno" }, null, false);
-            return pasto;
+            const sotto = pastoNellaTabella(giorno, momento, "pietanza");
+            if (sotto && !vuoleContorno(sotto)) return null;
+            const contorno = pastoNellaTabella(giorno, momento, "contorno");
+            if (contorno) scriviNellaTabella({ giorno, momento, ruolo: "contorno" }, null);
+            return contorno;
         }
 
         function bloccaPiatto(giorno, momento, ruolo, piatto) {
@@ -764,43 +762,44 @@
         }
 
         // Rimette il contorno tolto se la pietanza a video lo vuole e nel
-        // frattempo la cella non ne ha avuto un altro (o "nessun contorno").
+        // frattempo non ne e' arrivato un altro. Sotto un blocco torna coperto.
         // true se l'ha rimesso.
         function rimettiContorno(giorno, momento, contorno) {
             if (!vuoleContorno(pastoDellaCella(giorno, momento, "pietanza").pasto)) return false;
-            const cella = pastoDellaCella(giorno, momento, "contorno");
-            if (cella.pasto || cella.nessuno) return false;
-            scriviCella({ giorno, momento, ruolo: "contorno" }, contorno, false);
+            if (pastoNellaTabella(giorno, momento, "contorno")) return false;
+            scriviNellaTabella({ giorno, momento, ruolo: "contorno" }, contorno);
             return true;
         }
 
         // Sbloccando torna la pietanza di prima, e con lei il contorno tolto.
         // Se sotto il blocco non c'e' un piatto, quello scelto resta nella cella.
         function togliBlocco(indice) {
-            const { giorno, momento, ruolo, piatto } = pastiBloccati[indice];
+            const [blocco] = pastiBloccati.splice(indice, 1);
+            const { giorno, momento, ruolo, piatto } = blocco;
             const torna = pastoCheTorna(giorno, momento, ruolo);
-            const scartato = nascostoENonVoluto(giorno, momento, ruolo);
             // Lo stesso piatto d'archivio gia' sotto (la copia del server dopo
             // una generazione) resta: e' il piu' aggiornato.
             const sotto = pastoNellaTabella(giorno, momento, ruolo);
             const giaSotto = piatto && piatto.id !== ID_SEGNAPOSTO && sotto?.id === piatto.id;
-            const [blocco] = pastiBloccati.splice(indice, 1);
-            if (!torna && !giaSotto && (piatto || scartato)) scriviCella(blocco, piatto, false);
+            if (piatto && !torna && !giaSotto) scriviCella(blocco, piatto, false);
             const contorno = contorniTolti.get(blocco);
             if (contorno) rimettiContorno(blocco.giorno, blocco.momento, contorno);
         }
 
         // Svuota una cella riempita a mano. Con la pietanza se ne va anche il
-        // contorno, salvo quello che l'utente ha messo o bloccato.
+        // contorno, anche coperto, salvo quello che l'utente ha messo o bloccato.
         function togliDalMenu(giorno, momento, ruolo) {
             scriviCella({ giorno, momento, ruolo }, null, false);
             if (ruolo !== "pietanza") return;
             const cella = { giorno, momento, ruolo: "contorno" };
-            const { pasto, bloccato, nessuno } = pastoDellaCella(giorno, momento, "contorno");
-            if (nessuno || !pasto) return;
-            if (bloccato) messiAMano.add(pasto);
-            if (!messiAMano.has(pasto)) scriviCella(cella, null, false);
-            else if (bloccato) scriviCella(cella, pasto, true);
+            const { pasto, bloccato } = pastoDellaCella(giorno, momento, "contorno");
+            if (bloccato && pasto) {
+                messiAMano.add(pasto);
+                scriviCella(cella, pasto, true);
+                return;
+            }
+            const sotto = pastoNellaTabella(giorno, momento, "contorno");
+            if (sotto && !messiAMano.has(sotto)) scriviNellaTabella(cella, null);
         }
 
         // Crea il piatto in archivio (con la sua ricetta) e restituisce il
@@ -962,7 +961,9 @@
         // ripreso dall'archivio non e' una modifica. I giorni contano per
         // posizione nella settimana, cosi' cambiare data non cambia il contenuto.
         function contenutoMenu(menu) {
-            const giorni = chiaviInOrdine(dataDaIso(menu.data_inizio_settimana));
+            // Il campo data si puo' svuotare: la tabella resta quella di dataCorrente.
+            const data = menu.data_inizio_settimana;
+            const giorni = chiaviInOrdine(data ? dataDaIso(data) : dataCorrente);
             const pasti = giorni.flatMap((g, posizione) => MOMENTI.flatMap(m => menu.tabella[g][m].map(p => {
                 const ricetta = p.id === ID_SEGNAPOSTO ? p.ingredienti ?? [] : [];
                 return [posizione, m, p.ruolo, p.id, p.nome, p.proteina ?? null,
@@ -1073,7 +1074,7 @@
                 const data = await res.json();
                 ultimoMenuServer = data.tabella;
                 contorniTolti = new WeakMap();  // erano del menu di prima
-                segnaBloccatiAMano();
+                segnaBloccatiAMano(corpo.pasti_bloccati);
                 contenutoDiPartenza = contenutoMenu(menuAVideo());
                 renderTable();
             } catch (e) {
