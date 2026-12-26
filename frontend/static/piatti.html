@@ -473,12 +473,13 @@
             const [resPiatti, resRicette] = await Promise.all([chiamaServer("/menu/elenco-piatti"), chiamaServer("/menu/ricette")]);
             if (!resPiatti.ok || !resRicette.ok) {
                 mostraMessaggio(await messaggioErrore(resPiatti.ok ? resRicette : resPiatti), "errore");
-                return;
+                return false;
             }
             tuttiPiatti = await resPiatti.json();
             ricette = await resRicette.json();
             for (const p of tuttiPiatti) p.n_ingredienti = (ricette[p.id] || []).length;
             disegnaElenco();
+            return true;
         }
 
         async function eliminaPiatto(id) {
@@ -613,9 +614,13 @@
         });
         // Le bozze lasciate prima del login tornano a dati caricati: servono
         // l'archivio (finestra di modifica) e il catalogo (righe delle ricette).
-        Promise.all([caricaPiatti(), caricaCatalogo()]).finally(() => {
+        // Senza dati le bozze restano per il prossimo caricamento.
+        let caricato = false;
+        Promise.all([caricaPiatti(), caricaCatalogo()]).then(esiti => {
+            caricato = esiti.every(Boolean);
+        }).finally(() => {
             const testi = ["nome", "proteina", "stagione", "tipologia", "tempo"];
-            const nuovi = riprendiBozza("nuovi");
+            const nuovi = caricato ? riprendiBozza("nuovi") : undefined;
             if (Array.isArray(nuovi) && nuovi.length && nuovi.every(v =>
                     testi.every(campo => typeof v?.[campo] === "string") && righeRicettaValide(v.ricetta))) {
                 document.getElementById("righe-nuove").innerHTML = "";
@@ -637,7 +642,7 @@
                 }
             }
 
-            const modifica = riprendiBozza("modifica");
+            const modifica = caricato ? riprendiBozza("modifica") : undefined;
             if (modifica && tuttiPiatti.some(p => p.id === modifica.id)
                     && testi.every(campo => typeof modifica[campo] === "string") && righeRicettaValide(modifica.ricetta)) {
                 apriModifica(modifica.id);
@@ -647,6 +652,10 @@
                 aggiornaSpuntaContorno(document.getElementById("mod-tipologia"), contorno);
                 if (typeof modifica.contorno === "boolean") contorno.checked = modifica.contorno;
                 disegnaEditorIngredienti(document.getElementById("mod-ingredienti"), modifica.ricetta);
+            }
+            if (caricato) {
+                chiudiBozza("nuovi");
+                chiudiBozza("modifica");
             }
 
             registraBozza("nuovi", () => {

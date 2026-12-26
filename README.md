@@ -106,7 +106,10 @@ applicazioni stanno dietro lo stesso host e la divisione è per percorso:
 
 Le pagine chiamano le API con `chiamaServer()` (`comune.js`): se la sessione del
 proxy di login è finita ricaricano la pagina, passano dal login e ritrovano ciò
-che non era salvato ([frontend/CLAUDE.md](frontend/CLAUDE.md)).
+che non era salvato ([frontend/CLAUDE.md](frontend/CLAUDE.md)). Perché funzioni,
+il proxy di login deve rispondere 401, e non con il redirect, sui percorsi delle
+API (oauth2-proxy: `api-route: ^/menu(/|$)`; le pagine statiche non stanno sotto
+`/menu`) e servire `/oauth2/auth` sullo stesso host.
 
 `/health` non è instradato: le sonde servono all'orchestratore, non al
 pubblico. La regola è scritta in tre posti da tenere allineati: l'Ingress del

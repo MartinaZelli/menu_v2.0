@@ -195,6 +195,8 @@
         let cellePartenza = {};
         // I campi dell'editor dei pasti com'erano all'apertura.
         let editorIniziale = "";
+        // L'editor di una bozza non ancora riaperto: i dati non sono arrivati.
+        let editorInSospeso = null;
 
         window.onload = async () => {
             document.getElementById("contenitore-data").innerHTML = htmlCampoData("data-inizio");
@@ -254,6 +256,7 @@
                 document.getElementById("persone").value = bozza.persone;
                 document.getElementById("tempo-massimo").value = bozza.tempoMassimo;
                 selezionaStagioni(bozza.stagioni);
+                editorInSospeso = bozza.editor ?? null;
             }
             renderTable();
             aggiornaBanner();
@@ -266,7 +269,11 @@
                 const stato = statoPagina();
                 return stato.tabella || JSON.stringify(stato) !== iniziale ? stato : undefined;
             });
-            await Promise.all([caricaArchivio(), caricaCatalogo()]);
+            const caricati = await Promise.all([caricaArchivio(), caricaCatalogo()]);
+            // Senza dati la bozza resta intera per il prossimo caricamento.
+            if (!caricati.every(Boolean)) return;
+            chiudiBozza("menu");
+            editorInSospeso = null;
 
             // L'editor si riapre dopo: gli servono archivio e catalogo.
             const editor = bozza?.editor;
@@ -329,7 +336,7 @@
                 stagioni: stagioniSelezionate(),
                 tempoMassimo: document.getElementById("tempo-massimo").value,
                 persone: document.getElementById("persone").value,
-                editor: aperto && JSON.stringify(campi) !== editorIniziale ? { ...datiEditor(), campi } : null,
+                editor: aperto && JSON.stringify(campi) !== editorIniziale ? { ...datiEditor(), campi } : editorInSospeso,
             };
         }
 
@@ -679,9 +686,10 @@
             const res = await chiamaServer("/menu/elenco-piatti");
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
-                return;
+                return false;
             }
             archivio = await res.json();
+            return true;
         }
 
         function piattiPerRuolo(ruolo) {

@@ -62,17 +62,29 @@ function chiaveBozza(nome) {
     return `${PREFISSO_BOZZA}${location.pathname}${location.search}:${nome}`;
 }
 
-// Legge e cancella subito la bozza lasciata prima del login; undefined se non
-// c'e' o non e' leggibile. La forma la controlla chi la usa.
+// Legge la bozza lasciata prima del login; undefined se non c'e' o non e'
+// leggibile. La forma la controlla chi la usa. La bozza resta finche' non si
+// chiama chiudiBozza().
 function riprendiBozza(nome) {
     try {
         const testo = sessionStorage.getItem(chiaveBozza(nome));
-        if (testo === null) return undefined;
-        sessionStorage.removeItem(chiaveBozza(nome));
-        return JSON.parse(testo);
+        return testo === null ? undefined : JSON.parse(testo);
     } catch (errore) {
         console.error(errore);
         return undefined;
+    }
+}
+
+// Da chiamare solo quando i dati della pagina sono arrivati e la bozza e' stata
+// ripresa o scartata: se il caricamento fallisce (rete, 5xx, 401) la bozza deve
+// restare per il prossimo caricamento. Mentre si va al login non cancella nulla:
+// sotto quella chiave c'e' la bozza appena scritta.
+function chiudiBozza(nome) {
+    if (paginaInUscita) return;
+    try {
+        sessionStorage.removeItem(chiaveBozza(nome));
+    } catch (errore) {
+        console.error(errore);
     }
 }
 
@@ -94,8 +106,16 @@ async function chiamaServer(indirizzo, opzioni) {
 
     // Un 401 non basta: la conferma e' del proxy. Una sola domanda anche se
     // falliscono piu' chiamate insieme.
-    controlloSessione ??= fetch("/oauth2/auth", { cache: "no-store" })
-        .then(prova => prova.status === STATO_NON_AUTENTICATO, () => false);
+    if (!controlloSessione) {
+        // Una scheda nascosta non parte per il login: si aspetta che torni in
+        // vista. Se intanto si e' rientrati altrove, la domanda lo dice.
+        const inVista = document.visibilityState === "hidden"
+            ? new Promise(ok => document.addEventListener("visibilitychange", ok, { once: true }))
+            : Promise.resolve();
+        controlloSessione = inVista
+            .then(() => fetch("/oauth2/auth", { cache: "no-store" }))
+            .then(prova => prova.status === STATO_NON_AUTENTICATO, () => false);
+    }
     const scaduta = await controlloSessione;
     if (paginaInUscita) return new Promise(() => {});
     if (!scaduta) {
@@ -398,7 +418,7 @@ async function caricaCatalogo() {
     const res = await chiamaServer("/menu/ingredienti");
     if (!res.ok) {
         mostraMessaggio(await messaggioErrore(res), "errore");
-        return;
+        return false;
     }
     catalogoIngredienti = await res.json();
     let lista = document.getElementById("catalogo-ingredienti");
@@ -410,6 +430,7 @@ async function caricaCatalogo() {
     lista.innerHTML = catalogoIngredienti
         .map(i => `<option value="${escapeHtml(i.nome)}">${escapeHtml(i.unita)}${i.dispensa ? " · dispensa" : ""}</option>`)
         .join("");
+    return true;
 }
 
 // Quantita' leggibile: oltre i 1000 g si passa ai kg, oltre i 1000 ml ai litri.

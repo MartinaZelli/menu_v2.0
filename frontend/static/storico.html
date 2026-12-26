@@ -70,10 +70,11 @@
             const res = await chiamaServer("/menu/settimane");
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
-                return;
+                return false;
             }
             settimane = await res.json();
             disegnaElenco();
+            return true;
         }
 
         function disegnaElenco() {
@@ -98,14 +99,15 @@
             const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
             const settimana = res.ok ? await res.json() : null;
             // Nel frattempo ne e' stata scelta un'altra: questa risposta e' vecchia.
-            if (richiesta !== ultimaRichiesta) return;
+            if (richiesta !== ultimaRichiesta) return false;
             if (!settimana) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
                 selezionata = dataAperta();
                 disegnaElenco();
-                return;
+                return false;
             }
             disegnaDettaglio(settimana);
+            return true;
         }
 
         let settimanaAperta = null;
@@ -345,9 +347,16 @@
             if (settimanaAperta) disegnaDettaglio(settimanaAperta);
         });
 
-        // All'apertura si mostra subito la settimana piu' recente.
-        caricaElenco().then(() => {
-            if (settimane.length) apriSettimana(settimane[0].data_inizio);
+        // All'apertura si mostra subito la settimana piu' recente, o quella che
+        // era aperta prima del login, se e' ancora nell'elenco. Se non si riesce
+        // a mostrarla la bozza resta per il prossimo caricamento.
+        registraBozza("settimana", () => selezionata ?? undefined);
+        caricaElenco().then(async caricato => {
+            if (!caricato) return;
+            const bozza = riprendiBozza("settimana");
+            const daAprire = settimane.some(s => s.data_inizio === bozza) ? bozza : settimane[0]?.data_inizio;
+            if (daAprire && !(await apriSettimana(daAprire))) return;
+            chiudiBozza("settimana");
         });
     </script>
 </body>
