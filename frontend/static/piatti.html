@@ -599,6 +599,7 @@
 
         // Con Esc la finestra si chiude da se': conta solo se e' ancora aperta.
         window.addEventListener("beforeunload", evento => {
+            if (bozzeAlSicuro) return;
             const nuove = righeDelForm().some(r => statoDellaRiga(r) !== r.iniziale);
             const modifica = document.getElementById("dialogo-modifica").open
                 && statoDellaModifica() !== modificaIniziale;
@@ -639,7 +640,7 @@
             }
         }, () => {
             const righe = righeDelForm();
-            if (righe.every(r => rigaVuota(r) && !ricettaDellaRiga(r).righe.length)) return undefined;
+            if (righe.every(r => statoDellaRiga(r) === r.iniziale)) return undefined;
             return righe.map(riga => ({
                 ...Object.fromEntries(CAMPI_TESTO.map(campo => [campo, riga.querySelector(`[data-campo=${campo}]`).value])),
                 adatto_al_lavoro: riga.querySelector("[data-campo=adatto_al_lavoro]").checked,

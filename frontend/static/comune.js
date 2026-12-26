@@ -39,8 +39,8 @@ const STATO_NON_AUTENTICATO = 401;
 // L'app sta dietro un proxy di login: a sessione finita le API rispondono 401,
 // e solo ricaricando la pagina si passa dal login e si torna qui. Cio' che non
 // e' ancora salvato si mette in sessionStorage, solo in quel momento.
-// Le pagine non hanno avvisi "vuoi lasciare la pagina?" (beforeunload): se ne
-// nasce uno, deve tacere quando il salvataggio qui sotto e' riuscito.
+// Una pagina che chiede conferma prima di uscire (beforeunload) deve tacere
+// quando bozzeAlSicuro e' vero: ricaricando non si perde nulla.
 
 const PREFISSO_BOZZA = "menu:bozza:";
 const CHIAVE_RICARICA = "menu:ricarica-sessione";
@@ -51,6 +51,8 @@ const PAUSA_RICARICA_MS = 10000;
 const bozze = new Map();
 let controlloSessione = null;
 let paginaInUscita = false;
+// Vero mentre cio' che non e' salvato sta in sessionStorage e la pagina e' coperta.
+let bozzeAlSicuro = false;
 
 // L'indirizzo fa parte della chiave: una bozza torna solo sulla sua pagina.
 function chiaveBozza(nome) {
@@ -86,7 +88,10 @@ async function gestisciBozza(nome, caricamento, applica, leggi) {
     } catch (errore) {
         console.error(errore);
     }
-    if (testo !== null) copriPagina("Recupero delle modifiche non salvate…");
+    if (testo !== null) {
+        bozzeAlSicuro = true;
+        copriPagina("Recupero delle modifiche non salvate…");
+    }
     let caricato = false;
     try {
         caricato = await caricamento;
@@ -102,6 +107,7 @@ async function gestisciBozza(nome, caricamento, applica, leggi) {
         document.getElementById("dialogo-attesa")?.remove();
         try {
             sessionStorage.removeItem(chiave);
+            bozzeAlSicuro = false;
             applica(JSON.parse(testo));
         } catch (errore) {
             console.error(errore);
@@ -155,11 +161,14 @@ async function chiamaServer(indirizzo, opzioni) {
         console.error(errore);
     }
     paginaInUscita = true;
+    // Prima della fine del caricamento nessun editor e' registrato: non c'e' una bozza.
+    bozzeAlSicuro ||= bozze.size > 0;
     for (const [nome, leggi] of bozze) {
         try {
             const valore = leggi();
             if (valore !== undefined) sessionStorage.setItem(chiaveBozza(nome), JSON.stringify(valore));
         } catch (errore) {
+            bozzeAlSicuro = false;
             console.error(errore);
         }
     }

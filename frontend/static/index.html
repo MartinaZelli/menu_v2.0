@@ -232,14 +232,14 @@
                 VISTA_COMPATTA.addEventListener("change", renderTable);
                 // Qui e non subito: firmaMenu legge il campo data, appena creato.
                 window.addEventListener("beforeunload", evento => {
-                    if (haModificheNonSalvate()) evento.preventDefault();
+                    if (!bozzeAlSicuro && haModificheNonSalvate()) evento.preventDefault();
                 });
                 menuSalvato = JSON.stringify(menuAVideo());
                 filtriIniziali = JSON.stringify([stagioniSelezionate(), document.getElementById("tempo-massimo").value]);
                 const esiti = await Promise.all([caricaArchivio(), caricaCatalogo()]);
                 // Una settimana eliminata nel frattempo (404) non ferma la bozza;
                 // ogni altro errore si'.
-                return esiti.every(Boolean) && (caricata || esito === null || esito === 404);
+                return esiti.every(Boolean) && (caricata || esito === null || esito === STATO_NON_TROVATO);
             })();
 
             // La bozza lasciata prima del login prende il posto di quanto caricato.
@@ -257,6 +257,7 @@
                     && bozza.presenze && Object.entries(bozza.presenze).every(([chiave, persone]) =>
                         GIORNI_KEY.includes(chiave.split("_")[0]) && MOMENTI.includes(chiave.split("_")[1])
                         && Number.isInteger(persone))
+                    && Array.isArray(bozza.aMano) && bozza.cellePartenza instanceof Object
                     && Array.isArray(bozza.stagioni)
                     && typeof bozza.persone === "string" && typeof bozza.tempoMassimo === "string";
                 if (!valida) return;
@@ -267,6 +268,10 @@
                 pastiBloccati.forEach((blocco, i) => {
                     if (bozza.contorniTolti[i]) contorniTolti.set(blocco, bozza.contorniTolti[i]);
                 });
+                piattiInOrdine(bozza.tabella, bozza.blocchi, bozza.contorniTolti).forEach((piatto, i) => {
+                    if (piatto && bozza.aMano[i]) messiAMano.add(piatto);
+                });
+                cellePartenza = bozza.cellePartenza;
                 dataOrigine = bozza.dataOrigine;
                 presenze = bozza.presenze;
                 document.getElementById("persone").value = bozza.persone;
@@ -327,15 +332,25 @@
             };
         }
 
+        // Tutti i piatti di una bozza in un ordine fisso, per salvare e rimettere
+        // il segno di messiAMano, che segue l'oggetto e in JSON si perde.
+        function piattiInOrdine(tabella, blocchi, tolti) {
+            const inTabella = tabella ? GIORNI_KEY.flatMap(g => MOMENTI.flatMap(m => tabella[g][m])) : [];
+            return [...inTabella, ...blocchi.map(b => b.piatto), ...tolti];
+        }
+
         // Tutto cio' che si perderebbe ricaricando la pagina. contorniTolti e'
         // una WeakMap sui blocchi: diventa una lista nello stesso ordine.
         function statoPagina() {
             const aperto = document.getElementById("modal-editor").style.display === "block";
             const campi = aperto ? campiEditor() : null;
+            const tolti = pastiBloccati.map(b => contorniTolti.get(b) ?? null);
             return {
                 tabella: ultimoMenuServer,
                 blocchi: pastiBloccati,
-                contorniTolti: pastiBloccati.map(b => contorniTolti.get(b) ?? null),
+                contorniTolti: tolti,
+                aMano: piattiInOrdine(ultimoMenuServer, pastiBloccati, tolti).map(p => messiAMano.has(p)),
+                cellePartenza,
                 data: formattaDataLocale(dataCorrente),
                 dataOrigine,
                 presenze,

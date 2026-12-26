@@ -191,7 +191,7 @@
         // Con Esc la finestra si chiude da se': conta solo se e' ancora aperta.
         window.addEventListener("beforeunload", evento => {
             const finestra = document.getElementById("dialogo-modifica");
-            if (finestra.open && statoDelModulo(finestra) !== modificaIniziale) evento.preventDefault();
+            if (!bozzeAlSicuro && finestra.open && statoDelModulo(finestra) !== modificaIniziale) evento.preventDefault();
         });
 
         function apriModifica(id) {
@@ -300,14 +300,14 @@
             document.getElementById("mod-dispensa").checked = Boolean(bozza.dispensa);
             aggiornaAvviso();
         }, () => {
-            if (!document.getElementById("dialogo-modifica").open) return undefined;
-            const nome = document.getElementById("mod-nome").value;
-            const unita = document.getElementById("mod-unita").value;
-            const dispensa = document.getElementById("mod-dispensa").checked;
-            if (nome === selezionato.nome && unita === selezionato.unita && dispensa === selezionato.dispensa) {
-                return undefined;
-            }
-            return { id: selezionato.id, nome, unita, dispensa };
+            const dialogo = document.getElementById("dialogo-modifica");
+            if (!dialogo.open || statoDelModulo(dialogo) === modificaIniziale) return undefined;
+            return {
+                id: selezionato.id,
+                nome: document.getElementById("mod-nome").value,
+                unita: document.getElementById("mod-unita").value,
+                dispensa: document.getElementById("mod-dispensa").checked,
+            };
         });
     </script>
 </body>

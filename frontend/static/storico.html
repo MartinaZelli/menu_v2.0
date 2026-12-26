@@ -92,9 +92,10 @@
         }
 
         // L'indirizzo segue la settimana scelta: un ricaricamento riapre quella.
+        // Senza una settimana aperta resta com'e', per poter riprovare.
         function seleziona(dataIso) {
             selezionata = dataIso;
-            history.replaceState(null, "", dataIso ? `?settimana=${encodeURIComponent(dataIso)}` : location.pathname);
+            if (dataIso) history.replaceState(null, "", `?settimana=${encodeURIComponent(dataIso)}`);
             disegnaElenco();
         }
 
