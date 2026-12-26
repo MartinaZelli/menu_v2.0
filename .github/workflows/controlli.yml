@@ -93,3 +93,33 @@ jobs:
       # L'Ingress e' spento di default: senza accenderlo, un errore nei suoi
       # percorsi non si vedrebbe.
       - run: helm template menu deploy/chart --set ingress.main.enabled=true > /dev/null
+      # Anche il backup e' spento di default. Non basta che il template riesca:
+      # se menu.backupValues non e' YAML valido esce con 0, senza CronJob, e
+      # anche un CronJob senza volume o senza pianificazione e' accettato. Si
+      # controlla il risultato. La pianificazione si controlla nella forma e non
+      # nel valore, cosi' cambiare l'orario predefinito non rompe la CI.
+      - name: chart con il backup acceso
+        run: |
+          render=$(helm template menu deploy/chart --set backup.enabled=true)
+          # Il documento con il tipo e il nome indicati.
+          documento() {
+            awk -v RS='\n---\n' -v tipo="$1" -v nome="$2" \
+              '$0 ~ "\nkind: " tipo "\n" && $0 ~ "\n  name: " nome "\n"' <<<"$render"
+          }
+          errore() {
+            echo "::error::backup acceso: $1"
+            exit 1
+          }
+          cronjob=$(documento CronJob menu-backup)
+          [[ -n $cronjob ]] || errore "manca il CronJob menu-backup"
+          [[ -n $(documento PersistentVolumeClaim menu-backup) ]] || errore "manca il PVC menu-backup"
+          [[ $cronjob == *"claimName: menu-backup"* && $cronjob =~ mountPath:\ /backup($'\n'|$) ]] ||
+            errore "il CronJob non monta il volume menu-backup in /backup"
+          # Cinque campi fatti di cifre e * / , - (i nomi, SUN o @daily, non sono ammessi)
+          campo='[0-9*/,-]+'
+          [[ $cronjob =~ schedule:\ \"$campo\ $campo\ $campo\ $campo\ $campo\" ]] ||
+            errore "il CronJob ha una pianificazione assente o non valida"
+          # Se MySQL non lo monta, il PVC resta Pending fino al primo backup.
+          mysql=$(documento StatefulSet menu-mysql)
+          [[ $mysql == *"claimName: menu-backup"* && $mysql =~ mountPath:\ /backup($'\n'|$) ]] ||
+            errore "MySQL non monta il volume menu-backup in /backup"
