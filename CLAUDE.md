@@ -51,6 +51,7 @@ docker compose up --build
 docker compose run --rm popola-db
 
 # Chart Helm
+helm repo add bjw-s https://bjw-s-labs.github.io/helm-charts/
 helm dependency build deploy/chart
 helm lint deploy/chart --strict
 helm template menu deploy/chart --set ingress.main.enabled=true

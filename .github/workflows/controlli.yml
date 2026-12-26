@@ -49,14 +49,17 @@ jobs:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
       # load: l'immagine resta sul runner per la verifica, non si pubblica.
-      # La cache e' la stessa di publish.yml. Si scrive solo da main: quella
-      # scritta da una PR la vedrebbe solo quella PR, e toglierebbe spazio.
+      # Una cache per immagine: con lo scope condiviso le due build si
+      # sfratterebbero a vicenda. Si scrive solo da main: quella scritta da una
+      # PR la vedrebbe solo quella PR, e toglierebbe spazio.
+      # In una release non si legge: publish.yml costruisce da zero, e qui si
+      # devono verificare gli stessi pacchetti, non quelli vecchi in cache.
       - uses: docker/build-push-action@v7
         with:
           context: backend
           load: true
           tags: menu:ci
-          cache-from: type=gha,scope=backend
+          cache-from: ${{ github.event_name != 'release' && 'type=gha,scope=backend' || '' }}
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=backend' || '' }}
       - run: backend/verifica_immagine.sh menu:ci
 
@@ -71,7 +74,7 @@ jobs:
           context: frontend
           load: true
           tags: menu-frontend:ci
-          cache-from: type=gha,scope=frontend
+          cache-from: ${{ github.event_name != 'release' && 'type=gha,scope=frontend' || '' }}
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=frontend' || '' }}
       - run: frontend/verifica_immagine.sh menu-frontend:ci
 
