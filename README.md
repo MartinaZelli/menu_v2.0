@@ -384,9 +384,12 @@ Nei menù salvati un clic su un piatto apre i suoi ingredienti per quel pasto
 (ricetta per persona × persone a tavola) e, se il piatto torna in altri pasti
 della settimana (avanzi), il totale da cucinare in una volta. Nel generatore
 le schede si scambiano trascinandole con il mouse (pietanza su pietanza,
-contorno su contorno; non sugli schermi touch). Le date si scrivono
-gg/mm/aaaa in qualunque lingua del browser; tutte le finestre hanno la X in
-alto, che resta visibile mentre il contenuto scorre.
+contorno su contorno; non sugli schermi touch). Scambiando due pietanze di cui
+una sola vuole il contorno, quello generato la segue. Scegliendo per un pasto
+un piatto che non lo vuole, il contorno generato sparisce, e torna togliendo il
+blocco o scegliendo un piatto che lo vuole. Le date si scrivono gg/mm/aaaa in
+qualunque lingua del browser; tutte le finestre hanno la X in alto, che resta
+visibile mentre il contenuto scorre.
 
 **Perché le sonde sono due.** Kubernetes reagisce in modo opposto: se fallisce la
 *liveness* **uccide e riavvia** il container, se fallisce la *readiness* lo toglie
@@ -1285,10 +1288,6 @@ finisce fra gli obsoleti.
   menu sotto), oppure aperta **di lato** al menu
 - [ ] Lista della spesa: per ogni voce un dettaglio **richiudibile** con i piatti
   (e i pasti) in cui serve
-- [ ] Generatore, finestra del pasto: scegliendo un piatto dall'elenco dei
-  suggerimenti, la "Fonte proteica" si compila da sola con quella salvata in
-  archivio (oggi va scelta a mano). Da risolvere: i nomi con più proteine
-  (es. il polpettone, 4 varianti) nell'elenco compaiono una volta sola
 - [ ] Sostituire il sentinella `id=999` con un flag esplicito
 - [ ] Preservare i piatti aggiunti dall'interfaccia fra un popolamento e l'altro
   (risolto nel cluster con le migrazioni; `popola_db.py` li cancella ancora)
