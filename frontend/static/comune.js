@@ -30,6 +30,23 @@ function escapeHtml(valore) {
         .replaceAll("'", "&#39;");
 }
 
+// --- Server ------------------------------------------------------------------
+
+const STATO_NON_TROVATO = 404;
+const STATO_NON_RAGGIUNGIBILE = 503;
+
+// fetch() rigetta quando la rete manca, e il pulsante premuto non direbbe
+// nulla. Si restituisce una risposta di errore: ogni chiamante la mostra gia'.
+async function chiamaServer(indirizzo, opzioni) {
+    try {
+        return await fetch(indirizzo, opzioni);
+    } catch (errore) {
+        console.error(errore);
+        const corpo = JSON.stringify({ detail: "Server non raggiungibile!" });
+        return new Response(corpo, { status: STATO_NON_RAGGIUNGIBILE });
+    }
+}
+
 // --- Date --------------------------------------------------------------------
 // Tutte in ORA LOCALE. toISOString() converte in UTC: in Italia, tra mezzanotte
 // e l'una (le due d'estate) restituisce il giorno precedente. E new Date("2026-03-02")
@@ -300,8 +317,11 @@ function voceDelCatalogo(nome) {
 // scrive il nome, propone gli ingredienti esistenti filtrati per le lettere
 // digitate. Una sola datalist per pagina, usata da tutte le righe.
 async function caricaCatalogo() {
-    const res = await fetch("/menu/ingredienti");
-    if (!res.ok) return;
+    const res = await chiamaServer("/menu/ingredienti");
+    if (!res.ok) {
+        mostraMessaggio(await messaggioErrore(res), "errore");
+        return;
+    }
     catalogoIngredienti = await res.json();
     let lista = document.getElementById("catalogo-ingredienti");
     if (!lista) {
@@ -398,6 +418,15 @@ function leggiEditorIngredienti(contenitore) {
         };
     });
     return { righe, elementi };
+}
+
+// Cio' che sta scritto in un modulo, per sapere se l'utente l'ha cambiato: i
+// campi e, dall'editor, le sole righe ingrediente compilate.
+function statoDelModulo(modulo, editor = null) {
+    const campi = [...modulo.querySelectorAll("input, select")]
+        .filter(c => !c.closest(".riga-ingrediente"))
+        .map(c => c.type === "checkbox" ? c.checked : c.value);
+    return JSON.stringify([campi, editor ? leggiEditorIngredienti(editor).righe : []]);
 }
 
 // Controllo immediato nel browser; il server lo ripete comunque.

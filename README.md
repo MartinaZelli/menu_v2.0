@@ -386,10 +386,14 @@ della settimana (avanzi), il totale da cucinare in una volta. Nel generatore
 le schede si scambiano trascinandole con il mouse (pietanza su pietanza,
 contorno su contorno; non sugli schermi touch). Scambiando due pietanze di cui
 una sola vuole il contorno, quello generato la segue. Scegliendo per un pasto
-un piatto che non lo vuole, il contorno generato sparisce, e torna togliendo il
-blocco o scegliendo un piatto che lo vuole. Le date si scrivono gg/mm/aaaa in
-qualunque lingua del browser; tutte le finestre hanno la X in alto, che resta
-visibile mentre il contenuto scorre.
+un piatto che non lo vuole, il contorno sparisce, salvo che sia bloccato; torna
+se poi, senza aver tolto il blocco, si sceglie un piatto che lo vuole, o se
+togliendo il blocco torna sotto un piatto che lo vuole (non dopo uno scambio o
+una rigenerazione, né se ne è arrivato un altro). Togliendo il blocco torna il
+piatto generato o salvato che stava sotto; se non ce n'è uno, quello scelto
+resta nella cella, e dall'editor «Togli dal menù» la svuota. Le date si scrivono
+gg/mm/aaaa in qualunque lingua del browser; tutte le finestre hanno la X in alto,
+che resta visibile mentre il contenuto scorre.
 
 **Perché le sonde sono due.** Kubernetes reagisce in modo opposto: se fallisce la
 *liveness* **uccide e riavvia** il container, se fallisce la *readiness* lo toglie

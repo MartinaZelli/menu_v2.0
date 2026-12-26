@@ -45,6 +45,9 @@
         #modal-editor .spunta-archivio { font-weight: normal; display: flex; gap: 6px; align-items: center; }
         #modal-editor .errore { color: var(--errore); font-size: 0.85em; min-height: 1em; margin-bottom: 6px; }
         #persone { width: 70px; }
+        /* Vuoto resta nella pagina ma senza riquadro: un lettore di schermo
+           annuncia il testo solo se il contenitore c'era gia'. */
+        #avviso-versioni:not(:empty) { margin: -10px 0 12px; padding: 8px 10px; border: 1px solid #8a5a00; border-left-width: 5px; border-radius: 4px; background: #fff3cd; color: #5c3d00; font-size: 0.9em; font-weight: bold; }
         .overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.4); z-index: 999; backdrop-filter: blur(2px); }
 
         @media (max-width: 700px) {
@@ -90,7 +93,7 @@
         </div>
         <div class="filter-group">
             <label for="persone">Persone</label>
-            <input type="number" id="persone" min="1" max="20" value="2" onchange="cambiaPersoneSettimana()">
+            <input type="number" id="persone" min="1" max="20" value="2" onchange="renderTable()">
         </div>
         <div class="pulsanti">
             <button onclick="generaMenu()">✨ Genera</button>
@@ -114,12 +117,12 @@
         <div class="corpo-finestra">
         <div class="filter-group" style="margin-bottom: 10px;">
             <label for="edit-nome">Cosa vuoi mangiare?</label>
-            <input type="text" id="edit-nome" list="suggerimenti" placeholder="Scrivi o scegli dall'archivio" oninput="aggiornaEditorPerNome()">
+            <input type="text" id="edit-nome" list="suggerimenti" placeholder="Scrivi o scegli dall'archivio" oninput="aggiornaEditorPerNome()" aria-describedby="avviso-versioni">
             <datalist id="suggerimenti"></datalist>
         </div>
         <div class="filter-group" id="gruppo-proteina" style="margin-bottom: 15px;">
             <label for="edit-proteina">Fonte Proteica</label>
-            <select id="edit-proteina" onchange="proteinaScelta = this.value">
+            <select id="edit-proteina" onchange="proteinaScelta = this.value" aria-describedby="avviso-versioni">
                 <option value="">Non specificata</option>
                 <option value="carne bianca">Carne Bianca</option>
                 <option value="carne rossa">Carne Rossa</option>
@@ -129,6 +132,9 @@
                 <option value="latticini">Latticini</option>
             </select>
         </div>
+        <!-- Fuori dal gruppo, che per i contorni e' nascosto: un riquadro che
+             compare insieme al testo puo' non essere annunciato. -->
+        <div id="avviso-versioni" role="status"></div>
         <div id="nota-archivio" class="nota"></div>
         <div id="sezione-a-mano">
             <div class="sezione">
@@ -161,7 +167,7 @@
         <input type="hidden" id="edit-ruolo">
         <button onclick="salvaPastoManuale()" id="btn-salva-pasto" style="width:100%; margin-bottom:5px">Salva e Blocca</button>
         <button onclick="nessunContorno()" id="btn-nessun-contorno" class="btn-neutro" style="width:100%; margin-bottom:5px">🚫 Nessun contorno</button>
-        <button onclick="rimuoviBlocco()" class="btn-neutro" style="width:100%;">Rimuovi Blocco</button>
+        <button onclick="rimuoviBlocco()" id="btn-rimuovi-blocco" class="btn-neutro" style="width:100%;">Rimuovi Blocco</button>
         </div>
     </div>
 
@@ -182,6 +188,11 @@
         let dataCorrente = null;
         let dataOrigine = null;
         let presenze = {};
+        // Il contenuto dell'ultimo menu salvato o aperto (vedi firmaMenu).
+        let firmaSalvata = null;
+        // I piatti cella per cella dopo l'ultima generazione, apertura o
+        // salvataggio (vedi celleDiPartenza).
+        let cellePartenza = {};
 
         window.onload = async () => {
             document.getElementById("contenitore-data").innerHTML = htmlCampoData("data-inizio");
@@ -209,6 +220,10 @@
             renderTable();
             aggiornaBanner();
             VISTA_COMPATTA.addEventListener("change", renderTable);
+            // Qui e non subito: firmaMenu legge il campo data, appena creato.
+            window.addEventListener("beforeunload", evento => {
+                if (haModificheNonSalvate()) evento.preventDefault();
+            });
             await Promise.all([caricaArchivio(), caricaCatalogo()]);
         };
 
@@ -264,7 +279,7 @@
         // Apre una settimana salvata come menu corrente: si puo' bloccare,
         // rigenerare e risalvare. Cambiando la data diventa una copia.
         async function caricaSettimanaSalvata(dataIso) {
-            const res = await fetch(`/menu/settimane/${encodeURIComponent(dataIso)}`);
+            const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
                 return false;
@@ -275,6 +290,8 @@
             ultimoMenuServer = settimana.tabella;
             document.getElementById("persone").value = settimana.persone;
             presenze = Object.fromEntries(settimana.presenze.map(p => [`${p.giorno}_${p.momento}`, p.persone]));
+            firmaSalvata = firmaMenu(menuAVideo());
+            cellePartenza = celleDiPartenza();
             return true;
         }
 
@@ -305,9 +322,13 @@
 
         const RUOLI = ["pietanza", "contorno"];
 
-        // Blocco di una pietanza -> contorno generato che ha fatto togliere. Fuori
+        // Blocco di una pietanza -> contorno che ha fatto togliere. Fuori
         // dal blocco per non finire nella richiesta di generazione.
         let contorniTolti = new WeakMap();
+
+        // I piatti messi dall'utente dall'editor: il segno segue l'oggetto e non
+        // va al server. Un menu riaperto non li distingue.
+        const messiAMano = new WeakSet();
 
         function trovaBlocco(giorno, momento, ruolo) {
             return pastiBloccati.findIndex(p => p.giorno === giorno && p.momento === momento && p.ruolo === ruolo);
@@ -320,8 +341,35 @@
                 const blocco = pastiBloccati[indice];
                 return { pasto: blocco.piatto, bloccato: true, nessuno: Boolean(blocco.nessuno) };
             }
+            return { pasto: pastoNellaTabella(giorno, momento, ruolo), bloccato: false, nessuno: false };
+        }
+
+        // Cio' che sta nella cella senza contare i blocchi.
+        function pastoNellaTabella(giorno, momento, ruolo) {
             const lista = ultimoMenuServer && ultimoMenuServer[giorno] ? ultimoMenuServer[giorno][momento] : [];
-            return { pasto: lista.find(p => ruoloDi(p) === ruolo) || null, bloccato: false, nessuno: false };
+            return lista.find(p => ruoloDi(p) === ruolo) || null;
+        }
+
+        // Il piatto del server che comparirebbe togliendo cio' che l'utente ha
+        // messo nella cella, o null se sotto non ce n'e' uno.
+        function pastoCheTorna(giorno, momento, ruolo) {
+            const sotto = pastoNellaTabella(giorno, momento, ruolo);
+            return sotto && !eSegnapostoManca(sotto) && !messiAMano.has(sotto) ? sotto : null;
+        }
+
+        function siPuoTogliere(giorno, momento, ruolo) {
+            const { pasto } = pastoDellaCella(giorno, momento, ruolo);
+            return messiAMano.has(pasto) && !pastoCheTorna(giorno, momento, ruolo);
+        }
+
+        // Il server restituisce copie dei piatti bloccati: il segno va rimesso.
+        // Solo per quelli inviati: un blocco aggiunto durante l'attesa sta sopra
+        // un piatto del server, che e' un altro.
+        function segnaBloccatiAMano(inviati) {
+            for (const { giorno, momento, ruolo, piatto } of inviati) {
+                const copia = pastoNellaTabella(giorno, momento, ruolo);
+                if (copia && messiAMano.has(piatto)) messiAMano.add(copia);
+            }
         }
 
         // giorno, momento e ruolo vengono da costanti, non da dati: sicuri negli attributi.
@@ -426,32 +474,39 @@
         }
 
         // Scambiando due pietanze di cui una sola vuole il contorno, il contorno
-        // la segue; se la destinazione e' occupata sparisce, per non restare sotto
-        // chi non lo vuole. Un contorno bloccato e un "nessun contorno" sono
-        // scelte dell'utente e restano dove sono.
+        // la segue, anche se coperto da un blocco; se la destinazione e' occupata
+        // sparisce, per non restare sotto chi non lo vuole. Uno bloccato
+        // dall'utente resta dov'e'.
         function spostaContorno(da, a) {
             const [vuoleDa, vuoleA] = [da, a].map(c => vuoleContorno(pastoDellaCella(c.giorno, c.momento, "pietanza").pasto));
             if (vuoleDa === vuoleA) return;
             const [partenza, arrivo] = (vuoleDa ? [da, a] : [a, da]).map(c => ({ ...c, ruolo: "contorno" }));
-            const contorno = pastoDellaCella(partenza.giorno, partenza.momento, "contorno");
-            const occupato = pastoDellaCella(arrivo.giorno, arrivo.momento, "contorno");
-            if (!contorno.pasto || contorno.bloccato) return;
-            if (!occupato.pasto && !occupato.nessuno) scriviCella(arrivo, contorno.pasto, false);
-            scriviCella(partenza, null, false);
+            const contorno = pastoNellaTabella(partenza.giorno, partenza.momento, "contorno");
+            const { pasto, bloccato } = pastoDellaCella(partenza.giorno, partenza.momento, "contorno");
+            if (!contorno || (bloccato && pasto?.id === contorno.id && pasto.nome === contorno.nome)) return;
+            if (!pastoNellaTabella(arrivo.giorno, arrivo.momento, "contorno")) scriviNellaTabella(arrivo, contorno);
+            scriviNellaTabella(partenza, null);
         }
 
         // Mette un piatto (o nessuno) in una cella, bloccato o no. Un piatto
         // bloccato vive in pastiBloccati, uno libero nella tabella del server:
         // si aggiornano entrambi, cosi' la cella non mostra un piatto vecchio.
-        function scriviCella({ giorno, momento, ruolo }, pasto, bloccato) {
-            const indice = trovaBlocco(giorno, momento, ruolo);
+        function scriviCella(cella, pasto, bloccato) {
+            const indice = trovaBlocco(cella.giorno, cella.momento, cella.ruolo);
             if (indice !== -1) pastiBloccati.splice(indice, 1);
-            if (pasto && bloccato) pastiBloccati.push({ giorno, momento, ruolo, piatto: pasto });
+            if (pasto && bloccato) pastiBloccati.push({ ...cella, piatto: pasto });
+            scriviNellaTabella(cella, pasto);
+        }
+
+        // Solo la tabella: cio' che sta sotto, senza toccare i blocchi.
+        function scriviNellaTabella({ giorno, momento, ruolo }, pasto) {
             if (!ultimoMenuServer) {
                 ultimoMenuServer = Object.fromEntries(GIORNI_KEY.map(g => [g, { pranzo: [], cena: [] }]));
             }
             const altri = ultimoMenuServer[giorno][momento].filter(p => ruoloDi(p) !== ruolo);
-            ultimoMenuServer[giorno][momento] = pasto ? [...altri, { ...pasto, ruolo }] : altri;
+            const copia = pasto ? { ...pasto, ruolo } : null;
+            if (messiAMano.has(pasto)) messiAMano.add(copia);
+            ultimoMenuServer[giorno][momento] = copia ? [...altri, copia] : altri;
         }
 
         // --- Persone ---------------------------------------------------------
@@ -472,14 +527,6 @@
             const chiave = `${giorno}_${momento}`;
             if (nuovo === personeSettimana()) delete presenze[chiave];
             else presenze[chiave] = nuovo;
-            renderTable();
-        }
-
-        function cambiaPersoneSettimana() {
-            // Le eccezioni uguali al nuovo valore non sono piu' eccezioni.
-            for (const [chiave, persone] of Object.entries(presenze)) {
-                if (persone === personeSettimana()) delete presenze[chiave];
-            }
             renderTable();
         }
 
@@ -523,8 +570,12 @@
         let pastoAperto = null;
 
         async function caricaArchivio() {
-            const res = await fetch("/menu/elenco-piatti");
-            if (res.ok) archivio = await res.json();
+            const res = await chiamaServer("/menu/elenco-piatti");
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return;
+            }
+            archivio = await res.json();
         }
 
         function piattiPerRuolo(ruolo) {
@@ -539,6 +590,8 @@
             document.getElementById("modal-titolo").textContent =
                 `${GIORNI_NOMI[indice]} - ${momento}${ruolo === "contorno" ? " - contorno" : ""}`;
             document.getElementById("btn-nessun-contorno").style.display = ruolo === "contorno" ? "" : "none";
+            document.getElementById("btn-rimuovi-blocco").textContent =
+                siPuoTogliere(giorno, momento, ruolo) ? "Togli dal menù" : "Rimuovi Blocco";
             document.getElementById("suggerimenti").innerHTML = suggerimentiPerRuolo(ruolo);
 
             // Precarica il piatto visibile (bloccato o suggerito), salvo i segnaposto.
@@ -558,12 +611,18 @@
             document.getElementById("edit-tipologia").value = ruolo === "contorno" ? "contorno" : "unico";
             document.getElementById("edit-contorno").checked = true;
             aggiornaSpuntaContorno(document.getElementById("edit-tipologia"), document.getElementById("edit-contorno"));
+            document.getElementById("edit-stagione").value = "generico";
+            const tempo = document.getElementById("edit-tempo");
+            tempo.value = tempo.defaultValue;
+            document.getElementById("edit-lavoro").checked = false;
             document.getElementById("edit-errore").textContent = "";
+            document.getElementById("avviso-versioni").textContent = "";
             mostraCampiArchivio();
-            aggiornaEditorPerNome();
 
             document.getElementById("modal-editor").style.display = "block";
             document.getElementById("overlay").style.display = "block";
+            // Con la finestra gia' visibile, perche' l'avviso sia annunciato.
+            aggiornaEditorPerNome();
             document.getElementById("edit-nome").focus();
         }
 
@@ -637,10 +696,13 @@
             // I contorni non hanno una proteina: il campo serve solo fra omonimi.
             document.getElementById("gruppo-proteina").style.display =
                 ruolo === "contorno" && varianti.length < 2 ? "none" : "";
-            const scegliVariante = varianti.length > 1
-                ? ` Ne esistono ${varianti.length} versioni: controlla la fonte proteica.` : "";
+            const avviso = varianti.length > 1
+                ? `⚠️ Ne esistono ${varianti.length} versioni: controlla la fonte proteica.` : "";
+            const riquadro = document.getElementById("avviso-versioni");
+            // Riscritto solo se cambia: altrimenti verrebbe riletto a ogni tasto.
+            if (riquadro.textContent !== avviso) riquadro.textContent = avviso;
             document.getElementById("nota-archivio").textContent = varianti.length
-                ? `📚 Piatto dell'archivio: gli ingredienti sono quelli della sua ricetta (Gestione piatti).${scegliVariante}`
+                ? "📚 Piatto dell'archivio: gli ingredienti sono quelli della sua ricetta (Gestione piatti)."
                 : "";
         }
 
@@ -663,16 +725,19 @@
             };
         }
 
-        // Il contorno generato va tolto se la nuova pietanza non lo vuole. Uno
-        // bloccato resta. Si toglie solo se la pietanza di prima lo voleva: i
-        // lucchetti non si salvano, e accanto alle altre si considera messo a mano.
+        // Il contorno va tolto quando la pietanza diventa una che non lo vuole,
+        // anche se ora e' coperto da un altro blocco: quello bloccato resta a
+        // video. Si toglie solo se lo volevano sia la pietanza di prima sia quella
+        // che sta sotto: i lucchetti non si salvano, e accanto alle altre il
+        // contorno si considera messo a mano.
         // Con lo stesso id il piatto non e' cambiato, anche se l'elenco e' vecchio.
         function togliContornoGenerato(giorno, momento, prima, dopo) {
             if (!vuoleContorno(prima) || vuoleContorno(dopo) || prima.id === dopo.id) return null;
-            if (!ultimoMenuServer || trovaBlocco(giorno, momento, "contorno") !== -1) return null;
-            const { pasto } = pastoDellaCella(giorno, momento, "contorno");
-            scriviCella({ giorno, momento, ruolo: "contorno" }, null, false);
-            return pasto;
+            const sotto = pastoNellaTabella(giorno, momento, "pietanza");
+            if (sotto && !vuoleContorno(sotto)) return null;
+            const contorno = pastoNellaTabella(giorno, momento, "contorno");
+            if (contorno) scriviNellaTabella({ giorno, momento, ruolo: "contorno" }, null);
+            return contorno;
         }
 
         function bloccaPiatto(giorno, momento, ruolo, piatto) {
@@ -680,13 +745,14 @@
             const indice = trovaBlocco(giorno, momento, ruolo);
             const giaTolto = indice !== -1 ? contorniTolti.get(pastiBloccati.splice(indice, 1)[0]) : null;
             const blocco = { giorno, momento, ruolo, piatto };
+            messiAMano.add(piatto);
             pastiBloccati.push(blocco);
             if (ruolo === "pietanza") {
                 // Cambiando piu' volte si ricorda il contorno di partenza, finche'
                 // non torna nella cella: da li' in poi e' un contorno come gli altri.
                 const tolto = togliContornoGenerato(giorno, momento, prima, piatto);
                 const ricordato = giaTolto || tolto;
-                if (ricordato && !(vuoleContorno(piatto) && rimettiContorno(giorno, momento, ricordato))) {
+                if (ricordato && !rimettiContorno(giorno, momento, ricordato)) {
                     contorniTolti.set(blocco, ricordato);
                 }
             }
@@ -694,20 +760,45 @@
             renderTable();
         }
 
-        // Rimette il contorno tolto se nel frattempo la cella non ne ha avuto un
-        // altro (o "nessun contorno"). true se l'ha rimesso.
+        // Rimette il contorno tolto se la pietanza a video lo vuole e nel
+        // frattempo non ne e' arrivato un altro. Sotto un blocco torna coperto.
+        // true se l'ha rimesso.
         function rimettiContorno(giorno, momento, contorno) {
-            const cella = pastoDellaCella(giorno, momento, "contorno");
-            if (cella.pasto || cella.nessuno) return false;
-            scriviCella({ giorno, momento, ruolo: "contorno" }, contorno, false);
+            if (!vuoleContorno(pastoDellaCella(giorno, momento, "pietanza").pasto)) return false;
+            if (pastoNellaTabella(giorno, momento, "contorno")) return false;
+            scriviNellaTabella({ giorno, momento, ruolo: "contorno" }, contorno);
             return true;
         }
 
         // Sbloccando torna la pietanza di prima, e con lei il contorno tolto.
+        // Se sotto il blocco non c'e' un piatto, quello scelto resta nella cella.
         function togliBlocco(indice) {
             const [blocco] = pastiBloccati.splice(indice, 1);
+            const { giorno, momento, ruolo, piatto } = blocco;
+            const torna = pastoCheTorna(giorno, momento, ruolo);
+            // Lo stesso piatto d'archivio gia' sotto (la copia del server dopo
+            // una generazione) resta: e' il piu' aggiornato.
+            const sotto = pastoNellaTabella(giorno, momento, ruolo);
+            const giaSotto = piatto && piatto.id !== ID_SEGNAPOSTO && sotto?.id === piatto.id;
+            if (piatto && !torna && !giaSotto) scriviCella(blocco, piatto, false);
             const contorno = contorniTolti.get(blocco);
             if (contorno) rimettiContorno(blocco.giorno, blocco.momento, contorno);
+        }
+
+        // Svuota una cella riempita a mano. Con la pietanza se ne va anche il
+        // contorno, anche coperto, salvo quello che l'utente ha messo o bloccato.
+        function togliDalMenu(giorno, momento, ruolo) {
+            scriviCella({ giorno, momento, ruolo }, null, false);
+            if (ruolo !== "pietanza") return;
+            const cella = { giorno, momento, ruolo: "contorno" };
+            const { pasto, bloccato } = pastoDellaCella(giorno, momento, "contorno");
+            if (bloccato && pasto) {
+                messiAMano.add(pasto);
+                scriviCella(cella, pasto, true);
+                return;
+            }
+            const sotto = pastoNellaTabella(giorno, momento, "contorno");
+            if (sotto && !messiAMano.has(sotto)) scriviNellaTabella(cella, null);
         }
 
         // Crea il piatto in archivio (con la sua ricetta) e restituisce il
@@ -725,7 +816,7 @@
                 vuole_contorno: contornoPerNuovoPiatto(document.getElementById("edit-contorno")),
                 ingredienti,
             };
-            const res = await fetch("/menu/aggiungi-piatti", {
+            const res = await chiamaServer("/menu/aggiungi-piatti", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify([nuovo]),
@@ -798,7 +889,8 @@
         function rimuoviBlocco() {
             const { giorno, momento, ruolo } = datiEditor();
             const indice = trovaBlocco(giorno, momento, ruolo);
-            if (indice !== -1) togliBlocco(indice);
+            if (siPuoTogliere(giorno, momento, ruolo)) togliDalMenu(giorno, momento, ruolo);
+            else if (indice !== -1) togliBlocco(indice);
             chiudiEditor();
             renderTable();
         }
@@ -824,8 +916,12 @@
         // modificando) lo sovrascriverebbe: meglio chiedere prima.
         async function confermaSovrascrittura(dataIso) {
             if (dataIso === dataOrigine) return true;
-            const res = await fetch(`/menu/settimane/${encodeURIComponent(dataIso)}`);
-            if (res.status === 404) return true;
+            const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
+            if (res.status === STATO_NON_TROVATO) return true;
+            if (!res.ok) {
+                mostraMessaggio(await messaggioErrore(res), "errore");
+                return false;
+            }
             return confirm(`Esiste già un menu salvato dal ${descriviData(dataDaIso(dataIso))}. Sovrascriverlo?`);
         }
 
@@ -856,17 +952,83 @@
             };
         }
 
+        function haPasti(menu) {
+            return GIORNI_KEY.some(g => MOMENTI.some(m => menu.tabella[g][m].length > 0));
+        }
+
+        // Di un piatto, cio' che il salvataggio registra.
+        function improntaPiatto(p) {
+            const ricetta = p.id === ID_SEGNAPOSTO ? p.ingredienti ?? [] : [];
+            return JSON.stringify([p.id, p.nome, p.proteina ?? null,
+                                   ricetta.map(r => [r.nome, r.quantita ?? null, r.unita, Boolean(r.dispensa)])]);
+        }
+
+        // La data piu' cio' che il salvataggio registra: lo stesso piatto ripreso
+        // dall'archivio non e' una modifica.
+        function firmaMenu(menu) {
+            // Il campo data si puo' svuotare: la tabella resta quella di dataCorrente.
+            const data = menu.data_inizio_settimana;
+            const giorni = chiaviInOrdine(data ? dataDaIso(data) : dataCorrente);
+            const pasti = giorni.flatMap((g, posizione) => MOMENTI.flatMap(m => menu.tabella[g][m]
+                .map(p => [posizione, m, p.ruolo, improntaPiatto(p)])));
+            const eccezioni = menu.presenze.filter(p => p.persone !== menu.persone)
+                .map(p => `${giorni.indexOf(p.giorno)}_${p.momento}_${p.persone}`).sort();
+            return JSON.stringify([data, menu.persone, pasti, eccezioni]);
+        }
+
+        // Senza pasti non c'e' nulla da perdere.
+        function haModificheNonSalvate() {
+            const menu = menuAVideo();
+            return haPasti(menu) && firmaMenu(menu) !== firmaSalvata;
+        }
+
+        // Le celle a video, con la chiave per posizione nella settimana: cambiare
+        // data non sposta i piatti.
+        function celle() {
+            return chiaviInOrdine(dataCorrente).flatMap((giorno, posizione) =>
+                MOMENTI.flatMap(momento => RUOLI.map(ruolo => ({
+                    giorno, momento, ruolo, chiave: `${posizione}_${momento}_${ruolo}`,
+                    ...pastoDellaCella(giorno, momento, ruolo),
+                }))));
+        }
+
+        // Un piatto messo a mano e bloccato resta fuori: se poi si sblocca, la
+        // rigenerazione lo farebbe perdere.
+        function celleDiPartenza() {
+            return Object.fromEntries(celle()
+                .filter(c => c.pasto && !(c.bloccato && messiAMano.has(c.pasto)))
+                .map(c => [c.chiave, improntaPiatto(c.pasto)]));
+        }
+
+        // Sotto una pietanza bloccata il contorno se ne va, o arriva, anche da
+        // solo: non e' una scelta dell'utente.
+        function contornoMossoDaSolo({ giorno, momento, ruolo, chiave, pasto }) {
+            if (ruolo !== "contorno") return false;
+            const pietanza = pastoDellaCella(giorno, momento, "pietanza");
+            if (!pietanza.bloccato) return false;
+            if (!pasto) return !vuoleContorno(pietanza.pasto);
+            return !(chiave in cellePartenza) && !messiAMano.has(pasto);
+        }
+
+        // La rigenerazione sostituisce solo le celle senza lucchetto.
+        function rigenerandoSiPerde() {
+            return haPasti(menuAVideo()) && celle().some(c => !c.bloccato
+                && (c.pasto ? improntaPiatto(c.pasto) : undefined) !== cellePartenza[c.chiave]
+                && !contornoMossoDaSolo(c));
+        }
+
         // Salva il menu (e con lui la sua lista della spesa, che il server
         // rigenera nella stessa transazione). true se riuscito.
         async function salvaSuServer() {
-            if (!ultimoMenuServer) {
-                mostraMessaggio("Genera prima un menu per poterlo salvare!", "errore");
+            const menu = menuAVideo();
+            if (!haPasti(menu)) {
+                mostraMessaggio("Aggiungi o genera almeno un piatto per salvare il menu.", "errore");
                 return false;
             }
-            const menu = menuAVideo();
+            const salvate = celleDiPartenza();  // di cio' che si manda, non dopo l'attesa
             try {
                 if (!(await confermaSovrascrittura(menu.data_inizio_settimana))) return false;
-                const res = await fetch("/menu/salva", {
+                const res = await chiamaServer("/menu/salva", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(menu),
@@ -878,6 +1040,8 @@
                 // Da qui in poi si sta modificando il menu appena salvato:
                 // l'indirizzo lo riflette, cosi' un ricaricamento riapre questo.
                 dataOrigine = menu.data_inizio_settimana;
+                firmaSalvata = firmaMenu(menu);
+                cellePartenza = salvate;
                 history.replaceState(null, "", `?settimana=${dataOrigine}`);
                 aggiornaBanner();
                 return true;
@@ -898,7 +1062,7 @@
         // un menu salvato, e cosi' la si ritrova riaprendo la settimana.
         async function creaListaSpesa() {
             if (!(await salvaSuServer())) return;
-            const res = await fetch(`/menu/settimane/${encodeURIComponent(dataOrigine)}/lista-spesa`);
+            const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataOrigine)}/lista-spesa`);
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
                 return;
@@ -912,6 +1076,8 @@
                 mostraMessaggio("Seleziona almeno una stagione.", "errore");
                 return;
             }
+            if (rigenerandoSiPerde()
+                && !confirm("Hai modificato il menu: i pasti non bloccati vengono sostituiti. Continuare?")) return;
             const corpo = {
                 stagioni: stagioni,
                 tempo_massimo: parseInt(document.getElementById("tempo-massimo").value, 10),
@@ -923,7 +1089,7 @@
             };
 
             try {
-                const res = await fetch("/menu", {
+                const res = await chiamaServer("/menu", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(corpo),
@@ -937,6 +1103,8 @@
                 const data = await res.json();
                 ultimoMenuServer = data.tabella;
                 contorniTolti = new WeakMap();  // erano del menu di prima
+                segnaBloccatiAMano(corpo.pasti_bloccati);
+                cellePartenza = celleDiPartenza();
                 renderTable();
             } catch (e) {
                 console.error(e);
@@ -946,6 +1114,10 @@
 
         // Svuota tutto: menu corrente, blocchi e collegamento allo storico.
         function resetMenu() {
+            if (haModificheNonSalvate()
+                && !confirm("Ci sono modifiche non salvate: svuotando si perdono. Continuare?")) return;
+            firmaSalvata = null;
+            cellePartenza = {};
             pastiBloccati = [];
             presenze = {};
             ultimoMenuServer = null;

@@ -16,7 +16,7 @@ Finestre: `<dialog class="finestra">` con `testataFinestra()` (X fissa in alto) 
 
 ## API
 
-Il frontend chiama il backend con percorsi relativi (`fetch("/menu/...")`): le due applicazioni condividono l'host e la divisione per percorso la fanno l'Ingress del chart, il proxy di compose e HAProxy nel lab. Le risposte di storico e generatore hanno la stessa forma (`Risposta`), quindi la stessa funzione le disegna e le risalva. Il riferimento delle API è su `/docs/scalar`.
+Il frontend chiama il backend con percorsi relativi (`chiamaServer("/menu/...")`): le due applicazioni condividono l'host e la divisione per percorso la fanno l'Ingress del chart, il proxy di compose e HAProxy nel lab. Le risposte di storico e generatore hanno la stessa forma (`Risposta`), quindi la stessa funzione le disegna e le risalva. Il riferimento delle API è su `/docs/scalar`.
 
 ## Immagine
 
