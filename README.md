@@ -661,7 +661,12 @@ separazione) e `popola_db.py` lanciato da un Job.
   percorsi sono quelli della tabella in «Instradamento per percorso»; se il
   cluster sovrascrive `ingress.main.hosts`, deve riportarli tutti e quattro;
 - un Secret `menu-secrets` (chiavi `root-password`, `db-password`) che il
-  chart **non** crea: lo fornisce il cluster, cifrato con SOPS.
+  chart **non** crea: lo fornisce il cluster, cifrato con SOPS;
+- le NetworkPolicy, che il chart **non** crea: senza, ogni pod del cluster
+  può chiamare il backend saltando l'Ingress (e la sua autenticazione) e
+  aprire connessioni a MySQL. Le fornisce il cluster e devono lasciar passare
+  solo l'Ingress controller verso `menu` e `menu-frontend`, e solo il pod
+  `menu` verso MySQL.
 
 Immagini e chart si pubblicano **pubblicando una GitHub release**: dopo il
 merge su `main` si crea il tag `vX.Y.Z` (ammesso un suffisso di prerelease,
@@ -831,7 +836,8 @@ L'applicazione non ha autenticazione: scrittura, modifica ed eliminazione sono
 aperte a chiunque la raggiunga (nel lab Kubernetes il Service è un `NodePort`
 su 30080). Nel cluster homelab l'accesso è protetto **davanti** all'app, con
 un Middleware `basicAuth` di Traefik sull'Ingress: è il cluster a decidere chi
-entra, come per le altre applicazioni.
+entra, come per le altre applicazioni. Il Middleware controlla solo chi passa
+dall'Ingress: gli altri pod li fermano le NetworkPolicy del cluster.
 
 ### Dipendenze fissate
 
