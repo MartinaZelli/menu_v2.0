@@ -353,9 +353,17 @@ Documentazione delle API, per chi le usa da un'altra applicazione:
 | `/openapi.json` | lo schema OpenAPI, per generare client |
 
 ReDoc è spento: `/redoc` non sarebbe instradato. L'API **non ha
-autenticazione** e CORS accetta qualunque origine: un'altra applicazione la
-chiama direttamente (nel cluster dal Service `menu:8000`, da fuori attraverso
-l'Ingress su `/menu/...`).
+autenticazione**: un'altra applicazione la chiama direttamente (nel cluster dal
+Service `menu:8000`, da fuori attraverso l'Ingress su `/menu/...`).
+
+**CORS non è abilitato**: le pagine stanno sulla stessa origine delle API e non
+ne hanno bisogno. Il JavaScript di un altro sito non può leggere le risposte né
+inviare JSON; `curl` e le chiamate da server a server non sono toccati, perché
+CORS lo applica solo il browser. Non sostituisce l'autenticazione: una `POST`
+senza corpo (es. unire due ingredienti, che ne elimina uno) il browser la invia
+comunque, nasconde solo la risposta. Se servisse una pagina su un'altra origine, si
+aggiunge `CORSMiddleware` in `backend/main.py` con l'elenco preciso delle
+origini, mai `"*"`.
 
 Le pagine le serve l'immagine del frontend: `http://host:porta/` serve
 `index.html`, `/piatti.html` la pagina di anagrafica e
@@ -816,15 +824,6 @@ precedente, e perché i test che li coprono non vanno rimossi.
 
 ## Ancora aperti
 
-### CORS aperto a chiunque
-
-```python
-allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
-```
-
-Accettabile in sviluppo, da restringere prima di qualsiasi esposizione reale:
-altrimenti qualunque sito può chiamare queste API dal browser di un utente.
-
 ### Nessuna autenticazione
 
 L'applicazione non ha autenticazione: scrittura, modifica ed eliminazione sono
@@ -919,7 +918,7 @@ finisce fra gli obsoleti.
 
 - [ ] Dockerfile multi-stage e utente non-root
 - [x] Versioni fissate in `requirements.txt`
-- [ ] Restringere CORS
+- [x] CORS tolto: pagine e API stanno sulla stessa origine
 - [ ] Autenticazione nell'applicazione (nel cluster homelab c'è il `basicAuth` di Traefik)
 - [ ] Stagione dei contorni nel dataset (oggi tutti `generico`, quindi la ignorano)
 - [x] Ricette dei piatti del dataset (migrazione `0006`; `popola_db.py` non le inserisce)
