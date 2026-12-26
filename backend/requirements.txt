@@ -18,15 +18,15 @@
 # fallisce se non coincidono.
 
 # --- dirette (usate dal codice) ---
-fastapi==0.165.2
-uvicorn==0.55.0
+fastapi==0.168.3
+uvicorn==0.58.0
 SQLAlchemy==2.1.10
 PyMySQL==1.2.4
 cryptography==51.0.1
 # migrazioni dello schema: python3 -m src.migrazioni
 alembic==1.20.1
 # riferimento delle API su /docs/scalar (src/documentazione.py)
-scalar-fastapi==1.14.0
+scalar-fastapi==1.15.0
 
 # --- indirette (richieste dalle dirette) ---
 annotated-doc==0.0.7
@@ -35,13 +35,13 @@ anyio==4.16.0
 cffi==2.1.1
 click==8.5.1
 h11==0.16.0
-idna==3.21
+idna==3.22
 Mako==1.4.3
 MarkupSafe==3.0.4
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
 pycparser==3.12
 pydantic==2.14.4
 pydantic_core==2.50.5
-starlette==1.10.0
+starlette==1.11.2
 typing-inspection==0.4.5
 typing_extensions==4.16.0
