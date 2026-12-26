@@ -1146,10 +1146,6 @@ finisce fra gli obsoleti.
   menu sotto), oppure aperta **di lato** al menu
 - [ ] Lista della spesa: per ogni voce un dettaglio **richiudibile** con i piatti
   (e i pasti) in cui serve
-- [ ] Generatore, finestra del pasto: scegliendo un piatto dall'elenco dei
-  suggerimenti, la "Fonte proteica" si compila da sola con quella salvata in
-  archivio (oggi va scelta a mano). Da risolvere: i nomi con più proteine
-  (es. il polpettone, 4 varianti) nell'elenco compaiono una volta sola
 - [ ] Sostituire il sentinella `id=999` con un flag esplicito
 - [ ] Preservare i piatti aggiunti dall'interfaccia fra un popolamento e l'altro
   (risolto nel cluster con le migrazioni; `popola_db.py` li cancella ancora)
