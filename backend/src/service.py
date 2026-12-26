@@ -103,11 +103,14 @@ def slot_in_ordine(giorni_nomi: list[str]) -> list[Slot]:
 def vuole_contorno(piatto: Piatto) -> bool:
     """Primi e secondi si accompagnano a un contorno; il piatto unico no.
 
+    Un primo o secondo con la spunta a False non lo riceve (None = si').
+
     I segnaposto "Manca ..." e i pasti scritti a mano (id sentinella) non lo
     ricevono in automatico: non sappiamo che piatto sono. L'utente puo'
     comunque aggiungere un contorno a mano.
     """
     return (piatto.id != ID_SEGNAPOSTO
+            and piatto.vuole_contorno is not False
             and valore_enum(piatto.tipologia) in (Tipologia.PRIMO.value, Tipologia.SECONDO.value))
 
 
@@ -289,6 +292,20 @@ def _scegli_pietanze(scelta: SceltaPietanze, pranzi_lavoro: set[Slot], giorni_no
     return legami
 
 
+def _con_scelta_d_archivio(mappa_pasti: dict[Slot, Piatto],
+                           archivio: list[PiattoDB]) -> dict[Slot, Piatto]:
+    """Sui piatti bloccati d'archivio la spunta del contorno e' quella del database.
+
+    Il piatto bloccato arriva dal client, che puo' non mandare il campo o averne
+    uno vecchio (spunta cambiata in un'altra scheda). Pasti a mano e piatti non
+    piu' in archivio restano come sono: non c'e' un valore da cui prenderlo.
+    """
+    scelte = {p.id: p.vuole_contorno for p in archivio if p.id != ID_SEGNAPOSTO}
+    return {slot: piatto.model_copy(update={"vuole_contorno": scelte[piatto.id]})
+            if piatto.id in scelte else piatto
+            for slot, piatto in mappa_pasti.items()}
+
+
 def _nel_menu(piatto: Piatto, ruolo: Ruolo,
               ingredienti: list[RigaIngrediente] | None = None) -> PiattoNelMenu:
     """Colloca un piatto nel menu con il suo ruolo.
@@ -315,7 +332,8 @@ def genera_menu_ordinato(db: Session, richiesta: Richiesta) -> Risposta:
     pietanze_bloccate = [pb for pb in pasti_bloccati if pb.ruolo == Ruolo.PIETANZA]
     contorni_bloccati = {f"{pb.giorno}_{pb.momento}": pb.piatto
                          for pb in pasti_bloccati if pb.ruolo == Ruolo.CONTORNO}
-    mappa_pasti = {f"{pb.giorno}_{pb.momento}": pb.piatto for pb in pietanze_bloccate}
+    mappa_pasti = _con_scelta_d_archivio(
+        {f"{pb.giorno}_{pb.momento}": pb.piatto for pb in pietanze_bloccate}, tutti_piatti)
 
     frequenza_residua = frequenza_ideale.copy()
     # mappa_pasti e non pietanze_bloccate: due blocchi sullo stesso pasto ne
@@ -641,7 +659,8 @@ def aggiungi_piatti(db: Session, piatti: list[PiattoCreate]) -> list[int]:
     if duplicati:
         raise PiattiDuplicati(duplicati)
 
-    nuovi = [PiattoDB(**_valori_db(piatto)) for piatto in piatti]
+    nuovi = [PiattoDB(**_valori_db(piatto), vuole_contorno=piatto.vuole_contorno)
+             for piatto in piatti]
     db.add_all(nuovi)
     db.flush()  # assegna gli id, che servono alle ricette
     for indice, (riga, nuovo) in enumerate(zip(piatti, nuovi, strict=True)):
@@ -697,6 +716,11 @@ def _stacca_dai_menu_salvati(db: Session, piatto: PiattoDB) -> int:
 
 
 def _valori_db(dati: PiattoCreate) -> dict[str, object]:
+    """I campi la cui modifica stacca lo storico.
+
+    vuole_contorno resta fuori apposta: non cambia il piatto, solo come il
+    generatore lo accompagna.
+    """
     return {
         "nome": dati.nome,
         "proteina": valore_enum(dati.proteina),
@@ -743,6 +767,8 @@ def modifica_piatto(db: Session, piatto_id: int, dati: PiattoCreate) -> int | No
     if piatto is None:
         return None
     staccati = _aggiorna_campi(db, piatto, dati)
+    if dati.vuole_contorno is not None:
+        piatto.vuole_contorno = dati.vuole_contorno
     if dati.ingredienti is not None:
         salva_ricetta_piatto(db, piatto.id, dati.ingredienti)
     db.commit()

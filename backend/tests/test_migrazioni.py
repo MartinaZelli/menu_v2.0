@@ -35,7 +35,7 @@ from src.migrazioni import configurazione
 from src.ricette import ricette_dei_piatti
 
 RADICE = Path(__file__).resolve().parent.parent
-TESTA = "0006"
+TESTA = "0007"
 
 
 @pytest.fixture
@@ -331,3 +331,61 @@ def test_la_0006_salta_le_ricette_con_un_ingrediente_di_unita_diversa(
     with Session(engine_file) as sessione:
         latte = sessione.scalars(select(IngredienteDB).where(IngredienteDB.nome == "Latte")).one()
     assert latte.unita == "pz"
+
+
+# ------------------------------------------------- 0007: contorno si'/no
+
+def _contorni(engine: Engine) -> dict[tuple[str, str | None], bool | None]:
+    with Session(engine) as sessione:
+        return {(p.nome, p.proteina): p.vuole_contorno
+                for p in sessione.scalars(select(PiattoDB))}
+
+
+def test_la_0007_segna_gli_stessi_piatti_del_dataset(engine_file: Engine) -> None:
+    """Migrazioni e popola_db.py sono due strade per lo stesso database."""
+    _migra(engine_file)
+
+    contorni = _contorni(engine_file)
+    assert contorni == {(p["nome"], p["proteina"]): p.get("vuole_contorno")
+                        for p in PIATTI_DATA}
+    assert list(contorni.values()).count(False) == 47
+    assert True not in contorni.values()
+
+
+def test_la_0007_non_tocca_menu_salvati_ne_piatti_dell_utente(engine_file: Engine) -> None:
+    """Database alla 0006 (il cluster con la 1.3.0) con un menu e un piatto dell'utente."""
+    _migra(engine_file, "0006")
+    zuppa = _id_piatto(engine_file, "Zuppa di legumi", "legumi")
+    with engine_file.begin() as connessione:
+        # Stesso nome della zuppa del dataset, a parte le maiuscole: non e' lei.
+        connessione.exec_driver_sql(
+            "INSERT INTO piatti (nome, proteina, tempo, adatto_al_lavoro, tipologia) "
+            "VALUES ('zuppa di LEGUMI', 'legumi', 20, 1, 'primo')")
+        connessione.exec_driver_sql(
+            "INSERT INTO settimane (id, data_inizio) VALUES (1, '2026-12-07')")
+        connessione.exec_driver_sql(
+            "INSERT INTO pasti_salvati (settimana_id, giorno, momento, piatto_id) "
+            f"VALUES (1, 'lunedi', 'cena', {zuppa})")
+
+    _migra(engine_file)
+
+    contorni = _contorni(engine_file)
+    assert contorni[("Zuppa di legumi", "legumi")] is False
+    assert contorni[("zuppa di LEGUMI", "legumi")] is None
+    with Session(engine_file) as sessione:
+        assert sessione.scalars(select(PastoSalvatoDB.piatto_id)).one() == zuppa
+
+
+def test_la_0007_rispetta_una_scelta_gia_fatta(engine_file: Engine) -> None:
+    """La colonna c'e' gia' (database adottato, o 0007 interrotta a meta')."""
+    _migra(engine_file, "0006")
+    with engine_file.begin() as connessione:
+        connessione.exec_driver_sql("ALTER TABLE piatti ADD COLUMN vuole_contorno BOOLEAN")
+        connessione.exec_driver_sql(
+            "UPDATE piatti SET vuole_contorno = 1 WHERE nome = 'Caprese'")
+
+    _migra(engine_file)
+
+    contorni = _contorni(engine_file)
+    assert contorni[("Caprese", "latticini")] is True
+    assert contorni[("Minestra del prete", "uova")] is False

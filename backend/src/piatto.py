@@ -30,6 +30,9 @@ class PiattoBase(BaseModel):
     tempo: int
     adatto_al_lavoro: bool
     tipologia: Tipologia | None = Tipologia.UNICO
+    # None = nessuno ha scelto: vale "si'". In scrittura vuol dire "non
+    # toccare", cosi' un client che non conosce il campo non cancella la scelta.
+    vuole_contorno: bool | None = None
 
     model_config = {"from_attributes": True}
 

@@ -218,6 +218,9 @@ Dopo le pietanze, un secondo passaggio aggiunge i contorni:
 
 - li ricevono i **primi** e i **secondi**; il **piatto unico** no, e nemmeno i
   segnaposto e i pasti scritti a mano (l'utente può aggiungerne uno);
+- non lo ricevono nemmeno i piatti con `vuole_contorno` a `false` (assente =
+  sì). Per i pasti bloccati d'archivio vale il valore del database, non quello
+  inviato dal client; un contorno bloccato dall'utente resta comunque;
 - `abbina_contorni()` (funzione pura, testata a parte) raggruppa gli slot **a
   coppie**, perché un contorno si prepara una volta e si mangia due: prima le
   coppie degli avanzi (il contorno segue la pietanza ripetuta), poi ogni slot
@@ -331,10 +334,10 @@ Tutti gli endpoint sono sotto il prefisso `/menu`.
 | `POST` | `/menu/ingredienti/{id}/unisci/{destinazione}` | sposta le ricette su `destinazione` (sommando i doppioni) ed elimina l'ingrediente; 409 se le unità sono diverse o se una ricetta resterebbe senza quantità |
 | `DELETE` | `/menu/ingredienti/{id}` | elimina un ingrediente non usato (409 se usato) |
 | `GET` | `/menu/ricette` | ricette di tutti i piatti, `{id: [righe]}` |
-| `GET` | `/menu/elenco-piatti` | elenco completo dei piatti |
-| `POST` | `/menu/aggiungi-piatto` | inserisce un piatto in anagrafica |
+| `GET` | `/menu/elenco-piatti` | elenco completo dei piatti, con `vuole_contorno` (`null` = sì) |
+| `POST` | `/menu/aggiungi-piatto` | inserisce un piatto in anagrafica (`vuole_contorno` facoltativo) |
 | `POST` | `/menu/aggiungi-piatti` | inserisce da 1 a 100 piatti (con ricetta facoltativa) in una transazione e restituisce gli `ids`: 422 per riga non valida, 409 con gli indici dei duplicati `(nome, proteina)` o degli ingredienti in conflitto |
-| `PUT` | `/menu/modifica-piatto/{id}` | modifica un piatto e, se c'è il campo `ingredienti`, la sua ricetta; i menù salvati tengono la versione precedente (404, 409) |
+| `PUT` | `/menu/modifica-piatto/{id}` | modifica un piatto e, se c'è il campo `ingredienti`, la sua ricetta; i menù salvati tengono la versione precedente (404, 409). Senza `vuole_contorno` (o con `null`) la scelta resta com'è; cambiare solo quella non stacca il piatto dai menù salvati |
 | `DELETE` | `/menu/elimina-piatto/{id}` | rimuove un piatto, staccandolo dai menù salvati (404 se non esiste) |
 
 Fuori dal prefisso, per le sonde di Kubernetes:
@@ -476,7 +479,7 @@ oppure dalle migrazioni Alembic:
 
 | Tabella | Contenuto |
 |---|---|
-| `piatti` | anagrafica dei piatti (173 record dal dataset) |
+| `piatti` | anagrafica dei piatti (173 record dal dataset); `vuole_contorno` dice se il piatto riceve un contorno |
 | `macro` | frequenze settimanali desiderate per proteina (6 record) |
 | `settimane` | una riga per settimana salvata, chiave `data_inizio` (unique) |
 | `pasti_salvati` | i singoli piatti dei pasti, con FK verso `settimane` e `piatti`; `ruolo` (pietanza/contorno), `persone` se diverse dalla settimana e, per i pasti fuori archivio, `nome_manuale` e `proteina_manuale` |
@@ -486,6 +489,13 @@ oppure dalle migrazioni Alembic:
 | `liste_spesa` / `voci_lista_spesa` | la lista salvata di una settimana (una per settimana) |
 
 `settimane` ha anche `persone` (NULL = settimana salvata prima della 1.2.0).
+
+`piatti.vuole_contorno` è facoltativa: NULL vuol dire "nessuno ha scelto" e vale
+sì. La aggiunge la migrazione `0007`, che mette "no" ai 47 piatti del dataset che
+hanno già le verdure, solo dove il valore è ancora NULL. In `data_piatti.py` il
+campo c'è solo su quei 47 e `popola_db.py`, che allinea tutto al dataset, riporta
+anche questa scelta al valore di partenza.
+
 Le foreign key verso piatto, pasto e lista hanno **ON DELETE CASCADE**:
 `popola_db.py` cancella piatti e pasti salvati senza conoscere le ricette, e
 senza CASCADE quelle DELETE fallirebbero.
@@ -700,6 +710,8 @@ Le migrazioni in `src/migrations/versions/` invece:
   viene sovrascritta. Le ricette vengono dalla bozza in
   [backend/bozze_ricette/ricette.py](backend/bozze_ricette/ricette.py), che controlla le
   calorie di ogni piatto (`./.venv/bin/python bozze_ricette/ricette.py`);
+- `0007` aggiunge `piatti.vuole_contorno` (NULLABLE, solo se manca) e mette "no"
+  ai 47 piatti che hanno già le verdure, solo dove nessuno ha ancora scelto;
 - Alembic registra in `alembic_version` cosa è già applicato: rieseguirle
   (a ogni riavvio del pod) non fa nulla.
 
