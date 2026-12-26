@@ -71,7 +71,9 @@ function copriPagina(testo) {
 // L'unico punto che legge e cancella le bozze. Regola: una bozza sta in
 // sessionStorage solo mentre la pagina NON si puo' modificare, cosi' non puo'
 // sopravvivere a un salvataggio e poi coprire dati piu' nuovi.
-// - caricamento: promessa che vale true se sono arrivati tutti i dati;
+// - caricamento: promessa che vale true se sono arrivati tutti i dati (nel
+//   generatore anche la settimana dell'indirizzo; se intanto e' stata
+//   eliminata, 404, la bozza si applica lo stesso);
 // - applica(valore): rimette la bozza nella pagina, controllandone la forma;
 // - leggi(): i valori non salvati, o undefined; si chiama a fine sessione.
 // Con una bozza in attesa la pagina resta coperta: se i dati non arrivano non

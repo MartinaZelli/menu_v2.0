@@ -195,6 +195,12 @@
         let cellePartenza = {};
         // I campi dell'editor dei pasti com'erano all'apertura.
         let editorIniziale = "";
+        // Per sapere se c'e' qualcosa da salvare prima del login: il menu che il
+        // server ha gia' (o quello della pagina appena aperta) e i filtri
+        // all'apertura. Lucchetti e contorni tolti il server non li conserva:
+        // non ne fanno parte, e finche' ci sono si salvano in bozza.
+        let menuSalvato = "";
+        let filtriIniziali = "";
 
         window.onload = () => {
             document.getElementById("contenitore-data").innerHTML = htmlCampoData("data-inizio");
@@ -202,12 +208,11 @@
             collegaSpuntaContorno(document.getElementById("edit-tipologia"), document.getElementById("edit-contorno"));
             document.getElementById("data-inizio").addEventListener("change", cambiaData);
 
-            // Lo stato della pagina appena aperta: si salva solo cio' che cambia.
-            let iniziale = "";
             const caricamento = (async () => {
                 const parametri = new URLSearchParams(location.search);
                 const daAprire = parametri.get("settimana");
-                const caricata = daAprire ? await caricaSettimanaSalvata(daAprire) : false;
+                const esito = daAprire ? await caricaSettimanaSalvata(daAprire) : null;
+                const caricata = esito === 200;
                 if (!caricata) impostaData(new Date());
 
                 // ?data=AAAA-MM-GG insieme a ?settimana: "copia su un'altra data"
@@ -229,9 +234,12 @@
                 window.addEventListener("beforeunload", evento => {
                     if (haModificheNonSalvate()) evento.preventDefault();
                 });
-                iniziale = JSON.stringify(statoPagina());
+                menuSalvato = JSON.stringify(menuAVideo());
+                filtriIniziali = JSON.stringify([stagioniSelezionate(), document.getElementById("tempo-massimo").value]);
                 const esiti = await Promise.all([caricaArchivio(), caricaCatalogo()]);
-                return esiti.every(Boolean);
+                // Una settimana eliminata nel frattempo (404) non ferma la bozza;
+                // ogni altro errore si'.
+                return esiti.every(Boolean) && (caricata || esito === null || esito === 404);
             })();
 
             // La bozza lasciata prima del login prende il posto di quanto caricato.
@@ -287,7 +295,10 @@
                 }
             }, () => {
                 const stato = statoPagina();
-                return JSON.stringify(stato) !== iniziale ? stato : undefined;
+                const daSalvare = stato.editor || stato.blocchi.length
+                    || JSON.stringify(menuAVideo()) !== menuSalvato
+                    || JSON.stringify([stato.stagioni, stato.tempoMassimo]) !== filtriIniziali;
+                return daSalvare ? stato : undefined;
             });
         };
 
@@ -390,7 +401,7 @@
             const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
-                return false;
+                return res.status;
             }
             const settimana = await res.json();
             impostaData(dataDaIso(settimana.data_inizio_settimana));
@@ -400,7 +411,7 @@
             presenze = Object.fromEntries(settimana.presenze.map(p => [`${p.giorno}_${p.momento}`, p.persone]));
             firmaSalvata = firmaMenu(menuAVideo());
             cellePartenza = celleDiPartenza();
-            return true;
+            return res.status;
         }
 
         function aggiornaBanner() {
@@ -1055,7 +1066,8 @@
                 data_inizio_settimana: document.getElementById("data-inizio").value,
                 tabella,
                 persone: personeSettimana(),
-                presenze: Object.entries(presenze).map(([chiave, persone]) => {
+                // In ordine fisso, per confrontare due menu come testo.
+                presenze: Object.entries(presenze).sort().map(([chiave, persone]) => {
                     const [giorno, momento] = chiave.split("_");
                     return { giorno, momento, persone };
                 }),
@@ -1147,6 +1159,8 @@
                     mostraMessaggio((await erroriRicetta(res)).messaggio, "errore");
                     return false;
                 }
+                // Quello inviato, non quello a video: si puo' modificare durante l'invio.
+                menuSalvato = JSON.stringify(menu);
                 // Da qui in poi si sta modificando il menu appena salvato:
                 // l'indirizzo lo riflette, cosi' un ricaricamento riapre questo.
                 dataOrigine = menu.data_inizio_settimana;

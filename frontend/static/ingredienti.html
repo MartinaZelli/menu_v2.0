@@ -291,7 +291,6 @@
 
         document.getElementById("filtro-unita").innerHTML += UNITA.map(u => `<option value="${u}">${u}</option>`).join("");
         // La modifica lasciata prima del login torna a catalogo caricato.
-        // La modifica lasciata prima del login torna a catalogo caricato.
         gestisciBozza("modifica", carica(), bozza => {
             if (!(typeof bozza?.nome === "string" && typeof bozza.unita === "string"
                     && ingredienti.some(i => i.id === bozza.id))) return;
