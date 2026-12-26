@@ -291,31 +291,24 @@
 
         document.getElementById("filtro-unita").innerHTML += UNITA.map(u => `<option value="${u}">${u}</option>`).join("");
         // La modifica lasciata prima del login torna a catalogo caricato.
-        // Senza dati la bozza resta per il prossimo caricamento.
-        let caricato = false;
-        carica().then(esito => {
-            caricato = esito;
-        }).finally(() => {
-            const bozza = caricato ? riprendiBozza("modifica") : undefined;
-            if (typeof bozza?.nome === "string" && typeof bozza.unita === "string"
-                    && ingredienti.some(i => i.id === bozza.id)) {
-                apriModifica(bozza.id);
-                document.getElementById("mod-nome").value = bozza.nome;
-                document.getElementById("mod-unita").value = bozza.unita;
-                document.getElementById("mod-dispensa").checked = Boolean(bozza.dispensa);
-                aggiornaAvviso();
+        // La modifica lasciata prima del login torna a catalogo caricato.
+        gestisciBozza("modifica", carica(), bozza => {
+            if (!(typeof bozza?.nome === "string" && typeof bozza.unita === "string"
+                    && ingredienti.some(i => i.id === bozza.id))) return;
+            apriModifica(bozza.id);
+            document.getElementById("mod-nome").value = bozza.nome;
+            document.getElementById("mod-unita").value = bozza.unita;
+            document.getElementById("mod-dispensa").checked = Boolean(bozza.dispensa);
+            aggiornaAvviso();
+        }, () => {
+            if (!document.getElementById("dialogo-modifica").open) return undefined;
+            const nome = document.getElementById("mod-nome").value;
+            const unita = document.getElementById("mod-unita").value;
+            const dispensa = document.getElementById("mod-dispensa").checked;
+            if (nome === selezionato.nome && unita === selezionato.unita && dispensa === selezionato.dispensa) {
+                return undefined;
             }
-            if (caricato) chiudiBozza("modifica");
-            registraBozza("modifica", () => {
-                if (!document.getElementById("dialogo-modifica").open) return undefined;
-                const nome = document.getElementById("mod-nome").value;
-                const unita = document.getElementById("mod-unita").value;
-                const dispensa = document.getElementById("mod-dispensa").checked;
-                if (nome === selezionato.nome && unita === selezionato.unita && dispensa === selezionato.dispensa) {
-                    return undefined;
-                }
-                return { id: selezionato.id, nome, unita, dispensa };
-            });
+            return { id: selezionato.id, nome, unita, dispensa };
         });
     </script>
 </body>

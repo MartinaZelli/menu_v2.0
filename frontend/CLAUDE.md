@@ -8,7 +8,7 @@ Quattro pagine e il codice condiviso:
 
 - `index.html`: generatore. `index.html?settimana=AAAA-MM-GG` apre un menù salvato; con `&data=AAAA-MM-GG` lo sposta su un'altra data e salvandolo se ne crea una copia.
 - `piatti.html`: archivio dei piatti, con le ricette.
-- `storico.html`: menù salvati.
+- `storico.html`: menù salvati; `?settimana=AAAA-MM-GG` apre quella settimana.
 - `ingredienti.html`: catalogo degli ingredienti.
 - `comune.js` + `comune.css`: script normale, **non** modulo ES: le funzioni sono globali.
 
@@ -18,7 +18,7 @@ Finestre: `<dialog class="finestra">` con `testataFinestra()` (X fissa in alto) 
 
 Il frontend chiama il backend con percorsi relativi (`chiamaServer("/menu/...")`): le due applicazioni condividono l'host e la divisione per percorso la fanno l'Ingress del chart, il proxy di compose e HAProxy nel lab. Le risposte di storico e generatore hanno la stessa forma (`Risposta`), quindi la stessa funzione le disegna e le risalva. Il riferimento delle API è su `/docs/scalar`.
 
-`chiamaServer()` (in `comune.js`) è `fetch` più la fine della sessione del proxy di login: su un 401 chiede `/oauth2/auth` e, se risponde 401, salva in `sessionStorage` ciò che non è salvato e ricarica la pagina (una volta, non più di una ogni 10 secondi). Senza proxy il 401 arriva a chi ha chiamato. Un editor registra i suoi valori con `registraBozza(nome, leggi)` e, a dati caricati, li riprende con `riprendiBozza(nome)` e poi cancella la bozza con `chiudiBozza(nome)`: se il caricamento fallisce la bozza resta per il successivo. Nulla viene inviato da solo. Con la scheda nascosta si aspetta che torni in vista prima di chiedere `/oauth2/auth`.
+`chiamaServer()` (in `comune.js`) è `fetch` più la fine della sessione del proxy di login: su un 401 chiede `/oauth2/auth` e, se risponde 401, salva in `sessionStorage` ciò che non è salvato e ricarica la pagina (una volta, non più di una ogni 10 secondi). Senza proxy il 401 arriva a chi ha chiamato. Ogni editor passa da `gestisciBozza(nome, caricamento, applica, leggi)`, l'unico punto che legge e cancella le bozze. La regola: **una bozza sta in `sessionStorage` solo mentre la pagina non si può modificare**. Al caricamento, se c'è una bozza la pagina resta coperta; arrivati tutti i dati la voce si cancella e si applica (da lì in poi vive solo nella pagina); se un dato non arriva non si applica nulla e resta solo il pulsante «Ricarica». Senza bozza un caricamento fallito si comporta come sempre. Nulla viene inviato da solo. In `storico.html` la settimana aperta non è un dato non salvato: sta nell'indirizzo (`?settimana=`). Con la scheda nascosta si aspetta che torni in vista prima di chiedere `/oauth2/auth`.
 
 Il proxy di login deve quindi rispondere 401, e non con il redirect, sui percorsi delle API (oauth2-proxy: `api-route: ^/menu(/|$)`; le pagine statiche non stanno sotto `/menu`) e servire `/oauth2/auth` sullo stesso host.
 

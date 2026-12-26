@@ -52,40 +52,60 @@ const bozze = new Map();
 let controlloSessione = null;
 let paginaInUscita = false;
 
-// leggi() restituisce un valore da JSON, o undefined se non c'e' nulla da salvare.
-function registraBozza(nome, leggi) {
-    bozze.set(nome, leggi);
-}
-
 // L'indirizzo fa parte della chiave: una bozza torna solo sulla sua pagina.
 function chiaveBozza(nome) {
     return `${PREFISSO_BOZZA}${location.pathname}${location.search}:${nome}`;
 }
 
-// Legge la bozza lasciata prima del login; undefined se non c'e' o non e'
-// leggibile. La forma la controlla chi la usa. La bozza resta finche' non si
-// chiama chiudiBozza().
-function riprendiBozza(nome) {
-    try {
-        const testo = sessionStorage.getItem(chiaveBozza(nome));
-        return testo === null ? undefined : JSON.parse(testo);
-    } catch (errore) {
-        console.error(errore);
-        return undefined;
-    }
+// Copre la pagina, che sotto non si puo' toccare. Si toglie solo con remove():
+// Esc chiude comunque un <dialog> alla seconda pressione, e allora si riapre.
+// testo e' una costante, non passa da escapeHtml().
+function copriPagina(testo) {
+    const dialogo = finestra("dialogo-attesa");
+    dialogo.innerHTML = `<div class="corpo-finestra"><p>${testo}</p>
+        <div class="bottoni"><button type="button" onclick="location.reload()">Ricarica</button></div></div>`;
+    dialogo.onclose = () => dialogo.showModal();
+    if (!dialogo.open) dialogo.showModal();
 }
 
-// Da chiamare solo quando i dati della pagina sono arrivati e la bozza e' stata
-// ripresa o scartata: se il caricamento fallisce (rete, 5xx, 401) la bozza deve
-// restare per il prossimo caricamento. Mentre si va al login non cancella nulla:
-// sotto quella chiave c'e' la bozza appena scritta.
-function chiudiBozza(nome) {
-    if (paginaInUscita) return;
+// L'unico punto che legge e cancella le bozze. Regola: una bozza sta in
+// sessionStorage solo mentre la pagina NON si puo' modificare, cosi' non puo'
+// sopravvivere a un salvataggio e poi coprire dati piu' nuovi.
+// - caricamento: promessa che vale true se sono arrivati tutti i dati;
+// - applica(valore): rimette la bozza nella pagina, controllandone la forma;
+// - leggi(): i valori non salvati, o undefined; si chiama a fine sessione.
+// Con una bozza in attesa la pagina resta coperta: se i dati non arrivano non
+// si applica nulla, la bozza resta dov'e' e si puo' solo ricaricare.
+async function gestisciBozza(nome, caricamento, applica, leggi) {
+    const chiave = chiaveBozza(nome);
+    let testo = null;
     try {
-        sessionStorage.removeItem(chiaveBozza(nome));
+        testo = sessionStorage.getItem(chiave);
     } catch (errore) {
         console.error(errore);
     }
+    if (testo !== null) copriPagina("Recupero delle modifiche non salvate…");
+    let caricato = false;
+    try {
+        caricato = await caricamento;
+    } catch (errore) {
+        console.error(errore);
+    }
+    if (testo !== null) {
+        if (!caricato) {
+            copriPagina("Non è stato possibile caricare i dati. Le modifiche non salvate sono conservate: ricarica per riprenderle.");
+            return;
+        }
+        // Con due bozze in pagina la prima l'ha gia' tolta.
+        document.getElementById("dialogo-attesa")?.remove();
+        try {
+            sessionStorage.removeItem(chiave);
+            applica(JSON.parse(testo));
+        } catch (errore) {
+            console.error(errore);
+        }
+    }
+    bozze.set(nome, leggi);
 }
 
 // Come fetch, per le API dell'app. fetch() rigetta quando la rete manca, e il
@@ -141,6 +161,8 @@ async function chiamaServer(indirizzo, opzioni) {
             console.error(errore);
         }
     }
+    // La bozza e' scritta: fino al ricaricamento la pagina non si tocca.
+    copriPagina("Sessione scaduta: si va al login…");
     location.reload();
     return new Promise(() => {});
 }
