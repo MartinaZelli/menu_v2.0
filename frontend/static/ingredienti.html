@@ -292,9 +292,17 @@
         document.getElementById("filtro-unita").innerHTML += UNITA.map(u => `<option value="${u}">${u}</option>`).join("");
         // La modifica lasciata prima del login torna a catalogo caricato.
         gestisciBozza("modifica", carica(), bozza => {
-            if (!(typeof bozza?.nome === "string" && typeof bozza.unita === "string"
-                    && ingredienti.some(i => i.id === bozza.id))) return;
+            if (!(typeof bozza?.nome === "string" && typeof bozza.unita === "string")) {
+                throw new Error("Bozza della modifica non valida.");
+            }
+            if (!ingredienti.some(i => i.id === bozza.id)) {
+                return "L'ingrediente che stavi modificando non c'è più: le modifiche non si possono riprendere.";
+            }
             apriModifica(bozza.id);
+            // Nella finestra e non con mostraMessaggio(): il dialogo lo coprirebbe.
+            if (bozza.iniziale !== modificaIniziale) {
+                document.getElementById("mod-errore").textContent = "Questo ingrediente è cambiato mentre rientravi: salvando sostituisci quella versione.";
+            }
             document.getElementById("mod-nome").value = bozza.nome;
             document.getElementById("mod-unita").value = bozza.unita;
             document.getElementById("mod-dispensa").checked = Boolean(bozza.dispensa);
@@ -307,6 +315,7 @@
                 nome: document.getElementById("mod-nome").value,
                 unita: document.getElementById("mod-unita").value,
                 dispensa: document.getElementById("mod-dispensa").checked,
+                iniziale: modificaIniziale,
             };
         });
     </script>

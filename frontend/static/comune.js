@@ -73,10 +73,11 @@ function copriPagina(testo) {
 // L'unico punto che legge e cancella le bozze. Regola: una bozza sta in
 // sessionStorage solo mentre la pagina NON si puo' modificare, cosi' non puo'
 // sopravvivere a un salvataggio e poi coprire dati piu' nuovi.
-// - caricamento: promessa che vale true se sono arrivati tutti i dati (nel
-//   generatore anche la settimana dell'indirizzo; se intanto e' stata
-//   eliminata, 404, la bozza si applica lo stesso);
-// - applica(valore): rimette la bozza nella pagina, controllandone la forma;
+// - caricamento: promessa che vale true se sono arrivati i dati che servono a
+//   rimettere la bozza;
+// - applica(valore): rimette la bozza nella pagina, controllandone la forma:
+//   se non puo' lancia un errore; se l'utente deve sapere qualcosa (i dati sul
+//   server sono cambiati) restituisce l'avviso da mostrare;
 // - leggi(): i valori non salvati, o undefined; si chiama a fine sessione.
 // Con una bozza in attesa la pagina resta coperta: se i dati non arrivano non
 // si applica nulla, la bozza resta dov'e' e si puo' solo ricaricare.
@@ -108,9 +109,11 @@ async function gestisciBozza(nome, caricamento, applica, leggi) {
         try {
             sessionStorage.removeItem(chiave);
             bozzeAlSicuro = false;
-            applica(JSON.parse(testo));
+            const avviso = applica(JSON.parse(testo));
+            if (avviso) mostraMessaggio(avviso, "errore");
         } catch (errore) {
             console.error(errore);
+            mostraMessaggio("Non è stato possibile riprendere le modifiche non salvate.", "errore");
         }
     }
     bozze.set(nome, leggi);

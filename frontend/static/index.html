@@ -211,8 +211,7 @@
             const caricamento = (async () => {
                 const parametri = new URLSearchParams(location.search);
                 const daAprire = parametri.get("settimana");
-                const esito = daAprire ? await caricaSettimanaSalvata(daAprire) : null;
-                const caricata = esito === 200;
+                const caricata = daAprire ? await caricaSettimanaSalvata(daAprire) : false;
                 if (!caricata) impostaData(new Date());
 
                 // ?data=AAAA-MM-GG insieme a ?settimana: "copia su un'altra data"
@@ -237,9 +236,9 @@
                 menuSalvato = JSON.stringify(menuAVideo());
                 filtriIniziali = JSON.stringify([stagioniSelezionate(), document.getElementById("tempo-massimo").value]);
                 const esiti = await Promise.all([caricaArchivio(), caricaCatalogo()]);
-                // Una settimana eliminata nel frattempo (404) non ferma la bozza;
-                // ogni altro errore si'.
-                return esiti.every(Boolean) && (caricata || esito === null || esito === STATO_NON_TROVATO);
+                // La settimana dell'indirizzo non serve alla bozza, che ha gia' tutto:
+                // se non si e' caricata lo dice il confronto con versioneServer.
+                return esiti.every(Boolean);
             })();
 
             // La bozza lasciata prima del login prende il posto di quanto caricato.
@@ -259,8 +258,11 @@
                         && Number.isInteger(persone))
                     && Array.isArray(bozza.aMano) && bozza.cellePartenza instanceof Object
                     && Array.isArray(bozza.stagioni)
-                    && typeof bozza.persone === "string" && typeof bozza.tempoMassimo === "string";
-                if (!valida) return;
+                    && typeof bozza.persone === "string" && typeof bozza.tempoMassimo === "string"
+                    && (bozza.editor === null || (GIORNI_KEY.includes(bozza.editor?.giorno)
+                        && MOMENTI.includes(bozza.editor.momento) && RUOLI.includes(bozza.editor.ruolo)
+                        && righeRicettaValide(bozza.editor.campi?.ingredienti)));
+                if (!valida) throw new Error("Bozza del menu non valida.");
 
                 impostaData(dataDaIso(bozza.data));
                 ultimoMenuServer = bozza.tabella;
@@ -272,7 +274,10 @@
                     if (piatto && bozza.aMano[i]) messiAMano.add(piatto);
                 });
                 cellePartenza = bozza.cellePartenza;
-                dataOrigine = bozza.dataOrigine;
+                // Il menu salvato da cui parte la bozza non e' piu' quello sul server:
+                // senza dataOrigine il salvataggio chiede prima di sovrascriverlo.
+                const cambiato = bozza.versioneServer !== firmaSalvata;
+                dataOrigine = cambiato ? null : bozza.dataOrigine;
                 presenze = bozza.presenze;
                 document.getElementById("persone").value = bozza.persone;
                 document.getElementById("tempo-massimo").value = bozza.tempoMassimo;
@@ -281,8 +286,7 @@
                 aggiornaBanner();
 
                 const editor = bozza.editor;
-                if (editor && GIORNI_KEY.includes(editor.giorno) && MOMENTI.includes(editor.momento)
-                        && RUOLI.includes(editor.ruolo) && righeRicettaValide(editor.campi?.ingredienti)) {
+                if (editor) {
                     const campi = editor.campi;
                     apriEditor(editor.giorno, editor.momento, editor.ruolo);
                     document.getElementById("edit-nome").value = campi.nome;
@@ -298,6 +302,7 @@
                     mostraCampiArchivio();
                     aggiornaEditorPerNome();
                 }
+                return cambiato ? "Il menu salvato è cambiato, è stato eliminato o non si è caricato: qui c'è la tua versione, non ancora salvata." : undefined;
             }, () => {
                 const stato = statoPagina();
                 const daSalvare = stato.editor || stato.blocchi.length
@@ -351,6 +356,7 @@
                 contorniTolti: tolti,
                 aMano: piattiInOrdine(ultimoMenuServer, pastiBloccati, tolti).map(p => messiAMano.has(p)),
                 cellePartenza,
+                versioneServer: firmaSalvata,
                 data: formattaDataLocale(dataCorrente),
                 dataOrigine,
                 presenze,
@@ -416,7 +422,7 @@
             const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
-                return res.status;
+                return false;
             }
             const settimana = await res.json();
             impostaData(dataDaIso(settimana.data_inizio_settimana));
@@ -426,7 +432,7 @@
             presenze = Object.fromEntries(settimana.presenze.map(p => [`${p.giorno}_${p.momento}`, p.persone]));
             firmaSalvata = firmaMenu(menuAVideo());
             cellePartenza = celleDiPartenza();
-            return res.status;
+            return true;
         }
 
         function aggiornaBanner() {
@@ -1093,11 +1099,12 @@
             return GIORNI_KEY.some(g => MOMENTI.some(m => menu.tabella[g][m].length > 0));
         }
 
-        // Di un piatto, cio' che il salvataggio registra.
+        // Di un piatto, cio' che il salvataggio registra. Gli ingredienti per
+        // chiave: il server ne riscrive il nome come in catalogo.
         function improntaPiatto(p) {
             const ricetta = p.id === ID_SEGNAPOSTO ? p.ingredienti ?? [] : [];
             return JSON.stringify([p.id, p.nome, p.proteina ?? null,
-                                   ricetta.map(r => [r.nome, r.quantita ?? null, r.unita, Boolean(r.dispensa)])]);
+                                   ricetta.map(r => [chiaveIngrediente(r.nome), r.quantita ?? null, r.unita, Boolean(r.dispensa)])]);
         }
 
         // La data piu' cio' che il salvataggio registra: lo stesso piatto ripreso

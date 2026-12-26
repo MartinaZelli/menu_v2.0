@@ -620,7 +620,7 @@
 
         gestisciBozza("nuovi", caricamento, nuovi => {
             if (!(Array.isArray(nuovi) && nuovi.length && nuovi.every(v =>
-                    CAMPI_TESTO.every(campo => typeof v?.[campo] === "string") && righeRicettaValide(v.ricetta)))) return;
+                    CAMPI_TESTO.every(campo => typeof v?.[campo] === "string") && righeRicettaValide(v.ricetta)))) throw new Error("Bozza dei piatti nuovi non valida.");
             document.getElementById("righe-nuove").innerHTML = "";
             document.getElementById("pannello-aggiungi").open = true;
             for (const valori of nuovi) {
@@ -651,10 +651,16 @@
         });
 
         gestisciBozza("modifica", caricamento, modifica => {
-            if (!(modifica && tuttiPiatti.some(p => p.id === modifica.id)
-                    && CAMPI_TESTO.every(campo => typeof modifica[campo] === "string")
-                    && righeRicettaValide(modifica.ricetta))) return;
+            if (!(modifica && CAMPI_TESTO.every(campo => typeof modifica[campo] === "string")
+                    && righeRicettaValide(modifica.ricetta))) throw new Error("Bozza della modifica non valida.");
+            if (!tuttiPiatti.some(p => p.id === modifica.id)) {
+                return "Il piatto che stavi modificando è stato eliminato: le modifiche non si possono riprendere.";
+            }
             apriModifica(modifica.id);
+            // Nella finestra e non con mostraMessaggio(): il dialogo lo coprirebbe.
+            if (modifica.iniziale !== modificaIniziale) {
+                document.getElementById("mod-errore").textContent = "Questo piatto è cambiato mentre rientravi: salvando sostituisci quella versione.";
+            }
             for (const campo of CAMPI_TESTO) document.getElementById(`mod-${campo}`).value = modifica[campo];
             document.getElementById("mod-lavoro").checked = Boolean(modifica.lavoro);
             const contorno = document.getElementById("mod-contorno");
@@ -665,7 +671,10 @@
             if (!document.getElementById("dialogo-modifica").open
                     || statoDellaModifica() === modificaIniziale) return undefined;
             // La casella del contorno solo se toccata, come in salvaModifica().
-            return { id: inModifica.id, ...campiModifica(), contorno: contornoModificato(inModifica) };
+            return {
+                id: inModifica.id, ...campiModifica(), contorno: contornoModificato(inModifica),
+                iniziale: modificaIniziale,
+            };
         });
     </script>
 </body>
