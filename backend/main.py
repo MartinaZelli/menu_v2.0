@@ -1,6 +1,5 @@
 import uvicorn
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
 from src import health, router
 from src.config import CONFIG, stampa_diagnostica, verifica_o_esci
@@ -10,12 +9,10 @@ from src.documentazione import registra_documentazione
 # (Scalar), e /redoc non verrebbe comunque instradato dall'Ingress (al
 # backend arrivano solo /menu, /docs e /openapi.json).
 app = FastAPI(redoc_url=None)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # Permette chiamate da qualsiasi indirizzo (perfetto per sviluppo)
-    allow_methods=["*"],  # Permette tutti i metodi (GET, POST, ecc.)
-    allow_headers=["*"],  # Permette tutti gli header
-)
+# Nessun middleware CORS, di proposito: pagine e API stanno sullo stesso host,
+# quindi il browser non ne ha bisogno, e senza autenticazione aprirlo
+# lascerebbe leggere e scrivere i dati a qualunque sito visitato dall'utente.
+# Se servisse un client su un'altra origine: un elenco preciso, mai "*".
 app.include_router(health.router)
 app.include_router(router.router)
 registra_documentazione(app)
