@@ -2,6 +2,7 @@
 import random
 from datetime import date
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -96,6 +97,61 @@ def test_modifica_con_dati_non_validi_risponde_422(
     piatto = db_popolato.query(PiattoDB).first()
     risposta = client.put(f"/menu/modifica-piatto/{piatto.id}", json=_dati(piatto, nome="  "))
     assert risposta.status_code == 422
+
+
+# --- Spunta "vuole il contorno" ------------------------------------------------
+
+def _sushi_con_spunta(db: Session, scelta: bool | None) -> PiattoDB:
+    piatto = db.query(PiattoDB).filter(PiattoDB.nome == "Sushi").one()
+    piatto.vuole_contorno = scelta
+    db.commit()
+    return piatto
+
+
+@pytest.mark.parametrize("campo", [{}, {"vuole_contorno": None}])
+def test_senza_il_campo_la_spunta_non_cambia(
+    client: TestClient, db_popolato: Session, campo: dict[str, object],
+) -> None:
+    piatto = _sushi_con_spunta(db_popolato, False)
+
+    risposta = client.put(f"/menu/modifica-piatto/{piatto.id}",
+                          json=_dati(piatto, tempo=45, **campo))
+
+    assert risposta.status_code == 200
+    db_popolato.refresh(piatto)
+    assert (piatto.tempo, piatto.vuole_contorno) == (45, False)
+
+
+@pytest.mark.parametrize("scelta", [False, True])
+def test_cambiare_solo_la_spunta_non_stacca(
+    client: TestClient, db_popolato: Session, scelta: bool,
+) -> None:
+    piatto = _sushi_con_spunta(db_popolato, not scelta)
+    _salva_menu_con(client, piatto)
+    collegati = _collegati(db_popolato, piatto)
+
+    risposta = client.put(f"/menu/modifica-piatto/{piatto.id}",
+                          json=_dati(piatto, vuole_contorno=scelta))
+
+    assert risposta.json()["pasti_staccati"] == 0
+    assert _collegati(db_popolato, piatto) == collegati > 0
+    db_popolato.refresh(piatto)
+    assert piatto.vuole_contorno is scelta
+
+
+def test_spunta_e_nome_insieme_staccano_e_aggiornano_entrambi(
+    client: TestClient, db_popolato: Session,
+) -> None:
+    piatto = _sushi_con_spunta(db_popolato, None)
+    _salva_menu_con(client, piatto)
+
+    risposta = client.put(f"/menu/modifica-piatto/{piatto.id}",
+                          json=_dati(piatto, nome="Sushi misto", vuole_contorno=False))
+
+    assert risposta.json()["pasti_staccati"] == 1
+    assert _collegati(db_popolato, piatto) == 0
+    db_popolato.refresh(piatto)
+    assert (piatto.nome, piatto.vuole_contorno) == ("Sushi misto", False)
 
 
 # --- Settimana con inizio libero ---------------------------------------------

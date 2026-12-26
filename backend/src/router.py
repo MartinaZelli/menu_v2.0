@@ -90,6 +90,7 @@ def aggiungi_piatto(piatto: PiattoCreate, db: Session = Depends(get_db)) -> dict
             # "primo" fisso: ogni piatto aggiunto dall'interfaccia risultava un
             # primo, qualunque cosa fosse.
             tipologia=valore_enum(piatto.tipologia),
+            vuole_contorno=piatto.vuole_contorno,
         )
         db.add(nuovo)
         if piatto.ingredienti is not None:

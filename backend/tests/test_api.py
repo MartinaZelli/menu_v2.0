@@ -146,3 +146,23 @@ def test_elimina_piatto_usato_in_un_menu_lo_stacca(
 def test_elimina_piatto_libero_funziona(client: TestClient, db_popolato: Session) -> None:
     assert client.delete("/menu/elimina-piatto/1").status_code == 200
     assert db_popolato.query(PiattoDB).filter(PiattoDB.id == 1).count() == 0
+
+
+# --- Spunta "vuole il contorno" ---------------------------------------------
+
+def test_aggiungi_piatto_salva_la_spunta(client: TestClient, db_popolato: Session) -> None:
+    nuovo = {"nome": "Zuppa di farro", "proteina": "legumi", "tempo": 20,
+             "adatto_al_lavoro": True, "tipologia": "primo", "vuole_contorno": False}
+
+    assert client.post("/menu/aggiungi-piatto", json=nuovo).status_code == 200
+
+    salvato = db_popolato.query(PiattoDB).filter(PiattoDB.nome == "Zuppa di farro").one()
+    assert salvato.vuole_contorno is False
+
+
+def test_elenco_piatti_espone_la_spunta(client: TestClient, db_popolato: Session) -> None:
+    piatti = {p["nome"]: p["vuole_contorno"]
+              for p in client.get("/menu/elenco-piatti").json()}
+
+    assert piatti["Pasta e fagioli"] is False
+    assert piatti["Sushi"] is None

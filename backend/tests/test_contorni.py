@@ -31,6 +31,14 @@ def test_segnaposto_e_pasti_a_mano_non_ricevono_contorno() -> None:
     assert not vuole_contorno(manuale)
 
 
+@pytest.mark.parametrize(("scelta", "atteso"), [(None, True), (True, True), (False, False)])
+@pytest.mark.parametrize("tipologia", ["primo", "secondo"])
+def test_la_spunta_decide_il_contorno(tipologia: str, scelta: bool | None, atteso: bool) -> None:
+    piatto = Piatto(id=1, nome="x", tempo=10, adatto_al_lavoro=True, tipologia=tipologia,
+                    vuole_contorno=scelta)
+    assert vuole_contorno(piatto) is atteso
+
+
 def test_tutti_gli_slot_si_abbinano_a_due_a_due() -> None:
     gruppi = abbina_contorni(ORDINE, set(ORDINE), [])
 
@@ -82,7 +90,9 @@ def test_primi_e_secondi_hanno_un_contorno_gli_unici_no(
                 [pietanza] = _per_ruolo(pasto, "pietanza")
                 contorni = _per_ruolo(pasto, "contorno")
                 vero_piatto = pietanza["id"] != 999
-                atteso = 1 if vero_piatto and pietanza["tipologia"] in ("primo", "secondo") else 0
+                accompagnato = (pietanza["tipologia"] in ("primo", "secondo")
+                                and pietanza["vuole_contorno"] is not False)
+                atteso = 1 if vero_piatto and accompagnato else 0
                 assert len(contorni) == atteso, f"{giorno} {momento}, seme {seme}"
                 assert all(c["tipologia"] == "contorno" for c in contorni)
 
@@ -212,3 +222,99 @@ def test_nessun_contorno_dove_l_utente_lo_ha_tolto(
         cena = _menu(client, pasti_bloccati=[blocco],
                      senza_contorno=[{"giorno": "martedi", "momento": "cena"}])["martedi"]["cena"]
         assert [p["ruolo"] for p in cena] == ["pietanza"]
+
+
+# --- La spunta "vuole il contorno" ----------------------------------------------
+
+SLOT_MARTEDI_CENA = {"giorno": "martedi", "momento": "cena"}
+
+
+def _blocco(piatto: PiattoDB, **modifiche: object) -> dict[str, object]:
+    """Il piatto bloccato a martedi' cena come lo manda il client."""
+    dati = {"id": piatto.id, "nome": piatto.nome, "proteina": piatto.proteina,
+            "tempo": piatto.tempo, "adatto_al_lavoro": piatto.adatto_al_lavoro,
+            "tipologia": piatto.tipologia, "stagione": piatto.stagione, **modifiche}
+    return {**SLOT_MARTEDI_CENA, "piatto": dati}
+
+
+def _contorni_di_martedi_cena(client: TestClient, *blocchi: dict[str, object]) -> list[str]:
+    cena = _menu(client, pasti_bloccati=list(blocchi))["martedi"]["cena"]
+    return [str(c["nome"]) for c in _per_ruolo(cena, "contorno")]
+
+
+@pytest.mark.parametrize("scelta", [None, True, False])
+def test_il_generatore_rispetta_la_spunta_di_tutto_l_archivio(
+    client: TestClient, db_popolato: Session, scelta: bool | None,
+) -> None:
+    """Stessa spunta su tutti i primi e secondi: il risultato non dipende dall'estrazione."""
+    db_popolato.query(PiattoDB).filter(PiattoDB.tipologia.in_(["primo", "secondo"])).update(
+        {PiattoDB.vuole_contorno: scelta})
+    db_popolato.commit()
+    random.seed(0)
+    tabella = _menu(client)
+
+    pasti = [tabella[g][m] for g in GIORNI for m in ("pranzo", "cena")]
+    accompagnabili = [p for p in pasti
+                      if _per_ruolo(p, "pietanza")[0]["tipologia"] in ("primo", "secondo")
+                      and _per_ruolo(p, "pietanza")[0]["id"] != 999]
+    assert accompagnabili
+    atteso = 0 if scelta is False else 1
+    assert all(len(_per_ruolo(p, "contorno")) == atteso for p in accompagnabili)
+
+
+@pytest.mark.parametrize("dal_client", [{}, {"vuole_contorno": None}, {"vuole_contorno": True}])
+def test_sul_piatto_bloccato_vale_il_no_del_database(
+    client: TestClient, db_popolato: Session, dal_client: dict[str, object],
+) -> None:
+    secondo = db_popolato.query(PiattoDB).filter(PiattoDB.tipologia == "secondo").first()
+    secondo.vuole_contorno = False
+    db_popolato.commit()
+
+    assert _contorni_di_martedi_cena(client, _blocco(secondo, **dal_client)) == []
+
+
+def test_sul_piatto_bloccato_un_no_vecchio_del_client_non_vale(
+    client: TestClient, db_popolato: Session,
+) -> None:
+    secondo = db_popolato.query(PiattoDB).filter(PiattoDB.tipologia == "secondo").first()
+    secondo.vuole_contorno = True
+    db_popolato.commit()
+
+    blocco = _blocco(secondo, vuole_contorno=False)
+
+    assert len(_contorni_di_martedi_cena(client, blocco)) == 1
+
+
+@pytest.mark.parametrize("id_piatto", [999, 999_999])
+def test_fuori_archivio_resta_il_valore_del_client(
+    client: TestClient, db_popolato: Session, id_piatto: int,
+) -> None:
+    """Pasto a mano o piatto non piu' in archivio: il server non ha un valore suo.
+
+    Un piatto d'archivio puo' arrivare ad avere id 999: un pasto a mano non ne
+    deve ereditare la spunta.
+    """
+    # tempo altissimo: il generatore non lo estrae, serve solo come riga d'archivio.
+    db_popolato.merge(PiattoDB(id=999, nome="Id del segnaposto", tempo=10_000, vuole_contorno=True))
+    db_popolato.commit()
+    secondo = db_popolato.query(PiattoDB).filter(PiattoDB.tipologia == "secondo").first()
+    blocco = _blocco(secondo, id=id_piatto, vuole_contorno=False)
+
+    cena = _menu(client, pasti_bloccati=[blocco])["martedi"]["cena"]
+
+    [pietanza] = cena
+    assert pietanza["vuole_contorno"] is False
+
+
+def test_un_contorno_bloccato_resta_anche_con_la_spunta_no(
+    client: TestClient, db_popolato: Session,
+) -> None:
+    secondo = db_popolato.query(PiattoDB).filter(PiattoDB.tipologia == "secondo").first()
+    secondo.vuole_contorno = False
+    db_popolato.commit()
+    fagiolini = db_popolato.query(PiattoDB).filter(PiattoDB.nome == "Fagiolini").one()
+
+    contorni = _contorni_di_martedi_cena(
+        client, _blocco(secondo), {**_blocco(fagiolini), "ruolo": "contorno"})
+
+    assert contorni == ["Fagiolini"]

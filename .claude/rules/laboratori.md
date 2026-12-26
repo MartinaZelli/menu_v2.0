@@ -26,4 +26,4 @@ Verificati leggendo i repo dei laboratori.
 
 - Dalla separazione in poi `main` non produce più l'immagine unica: ricostruire `:v2` da `main` romperebbe il lab Kubernetes (niente pagine sulla 8000). Non farlo senza un intervento nel lab.
 - Un lab Ansible che clona `main` senza `GIT_VERSION` fissata si rompe finché non applica la issue #1: HAProxy controlla `/piatti.html` sulla 8000, che ora risponde 404.
-- `popola_db.py` non aggiunge colonne a un database esistente: i lab che aggiornano l'immagine devono passare dalle migrazioni `0003`/`0004`/`0005` (vedi `NOTE_LAB.md`).
+- `popola_db.py` non aggiunge colonne a un database esistente: i lab che aggiornano l'immagine devono passare dalle migrazioni `0003`/`0004`/`0005`/`0007` (vedi `NOTE_LAB.md`).
