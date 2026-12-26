@@ -592,8 +592,8 @@ frontend/verifica_immagine.sh menu-frontend:locale
 ```
 
 Lo script avvia l'immagine come nel cluster (root filesystem in sola lettura,
-nessuna capability, utente 101) e controlla pagine, `Cache-Control`, `304` e
-`404`.
+nessuna capability, utente 101) e controlla pagine, `Cache-Control`, `304`,
+`404` e che le pagine non chiamino `fetch()` direttamente.
 
 Quella del backend si verifica contro un MySQL usa e getta, nella versione
 scritta nel chart:

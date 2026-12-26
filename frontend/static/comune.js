@@ -119,20 +119,23 @@ async function gestisciBozza(nome, caricamento, applica, leggi) {
     bozze.set(nome, leggi);
 }
 
-// Come fetch, per le API dell'app. fetch() rigetta quando la rete manca, e il
-// pulsante premuto non direbbe nulla: si restituisce una risposta di errore, che
-// ogni chiamante mostra gia'. A sessione finita ricarica la pagina e la
-// promessa resta in sospeso: chi chiama non deve mostrare errori mentre si va
-// al login. Senza proxy (sviluppo) il 401 torna a chi ha chiamato.
-async function chiamaServer(indirizzo, opzioni) {
-    let risposta;
+// fetch() rigetta quando la rete manca, e il pulsante premuto non direbbe
+// nulla. Si restituisce una risposta di errore: ogni chiamante la mostra gia'.
+async function richiedi(indirizzo, opzioni) {
     try {
-        risposta = await fetch(indirizzo, opzioni);
+        return await fetch(indirizzo, opzioni);
     } catch (errore) {
         console.error(errore);
         const corpo = JSON.stringify({ detail: "Server non raggiungibile!" });
         return new Response(corpo, { status: STATO_NON_RAGGIUNGIBILE });
     }
+}
+
+// Come fetch, per le API dell'app. A sessione finita ricarica la pagina e la
+// promessa resta in sospeso: chi chiama non deve mostrare errori mentre si va
+// al login. Senza proxy (sviluppo) il 401 torna a chi ha chiamato.
+async function chiamaServer(indirizzo, opzioni) {
+    const risposta = await richiedi(indirizzo, opzioni);
     if (risposta.status !== STATO_NON_AUTENTICATO) return risposta;
 
     // Un 401 non basta: la conferma e' del proxy. Una sola domanda anche se
@@ -143,15 +146,15 @@ async function chiamaServer(indirizzo, opzioni) {
         const inVista = document.visibilityState === "hidden"
             ? new Promise(ok => document.addEventListener("visibilitychange", ok, { once: true }))
             : Promise.resolve();
-        controlloSessione = inVista
-            .then(() => fetch("/oauth2/auth", { cache: "no-store" }))
-            .then(prova => prova.status === STATO_NON_AUTENTICATO, () => false);
+        controlloSessione = inVista.then(() => richiedi("/oauth2/auth", { cache: "no-store" }));
     }
-    const scaduta = await controlloSessione;
+    const prova = await controlloSessione;
     if (paginaInUscita) return new Promise(() => {});
-    if (!scaduta) {
+    if (prova.status !== STATO_NON_AUTENTICATO) {
         controlloSessione = null;
-        return risposta;
+        // Con la sessione valida (rientrati altrove) si riprova una volta: il
+        // 401 e' del proxy, al backend la prima richiesta non e' arrivata.
+        return prova.ok ? richiedi(indirizzo, opzioni) : risposta;
     }
     // Se lo storage non funziona si ricarica lo stesso.
     try {
