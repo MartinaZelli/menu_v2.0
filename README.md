@@ -381,9 +381,11 @@ Nei menù salvati un clic su un piatto apre i suoi ingredienti per quel pasto
 (ricetta per persona × persone a tavola) e, se il piatto torna in altri pasti
 della settimana (avanzi), il totale da cucinare in una volta. Nel generatore
 le schede si scambiano trascinandole con il mouse (pietanza su pietanza,
-contorno su contorno; non sugli schermi touch). Le date si scrivono
-gg/mm/aaaa in qualunque lingua del browser; tutte le finestre hanno la X in
-alto, che resta visibile mentre il contenuto scorre.
+contorno su contorno; non sugli schermi touch). Scambiando due pietanze di cui
+una sola vuole il contorno, quello generato la segue. Scegliendo per un pasto
+un piatto che non lo vuole, il contorno generato sparisce, e torna togliendo il
+blocco. Le date si scrivono gg/mm/aaaa in qualunque lingua del browser; tutte le
+finestre hanno la X in alto, che resta visibile mentre il contenuto scorre.
 
 **Perché le sonde sono due.** Kubernetes reagisce in modo opposto: se fallisce la
 *liveness* **uccide e riavvia** il container, se fallisce la *readiness* lo toglie

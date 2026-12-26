@@ -305,6 +305,10 @@
 
         const RUOLI = ["pietanza", "contorno"];
 
+        // Blocco di una pietanza -> contorno generato che ha fatto togliere. Fuori
+        // dal blocco per non finire nella richiesta di generazione.
+        let contorniTolti = new WeakMap();
+
         function trovaBlocco(giorno, momento, ruolo) {
             return pastiBloccati.findIndex(p => p.giorno === giorno && p.momento === momento && p.ruolo === ruolo);
         }
@@ -534,8 +538,6 @@
             const indice = GIORNI_KEY.indexOf(giorno);
             document.getElementById("modal-titolo").textContent =
                 `${GIORNI_NOMI[indice]} - ${momento}${ruolo === "contorno" ? " - contorno" : ""}`;
-            // I contorni non hanno una proteina: il campo si nasconde.
-            document.getElementById("gruppo-proteina").style.display = ruolo === "contorno" ? "none" : "";
             document.getElementById("btn-nessun-contorno").style.display = ruolo === "contorno" ? "" : "none";
             document.getElementById("suggerimenti").innerHTML = suggerimentiPerRuolo(ruolo);
 
@@ -596,10 +598,14 @@
             return variantiDiArchivio(nome, ruolo).find(p => (p.proteina ?? "") === proteina) || null;
         }
 
-        // Riassegnare il valore della tendina a ogni tasto, anche uguale, impedisce
-        // a Chrome di filtrare i suggerimenti: si scrive solo quando cambia.
+        // Scrivere nella tendina mentre si digita impedisce a Chrome di filtrare i
+        // suggerimenti: si scrive solo se cambia, e dopo che il tasto e' gestito.
+        let scritturaProteina = null;
         function mostraProteina(tendina, proteina) {
-            if (tendina.value !== proteina) tendina.value = proteina;
+            clearTimeout(scritturaProteina);
+            scritturaProteina = setTimeout(() => {
+                if (tendina.value !== proteina) tendina.value = proteina;
+            });
         }
 
         // Per un nome d'archivio la tendina offre solo le sue varianti; per un
@@ -628,7 +634,10 @@
             const varianti = variantiDiArchivio(nome, ruolo);
             aggiornaProteine(varianti);
             document.getElementById("sezione-a-mano").style.display = varianti.length ? "none" : "";
-            const scegliVariante = varianti.length > 1 && ruolo === "pietanza"
+            // I contorni non hanno una proteina: il campo serve solo fra omonimi.
+            document.getElementById("gruppo-proteina").style.display =
+                ruolo === "contorno" && varianti.length < 2 ? "none" : "";
+            const scegliVariante = varianti.length > 1
                 ? ` Ne esistono ${varianti.length} versioni: controlla la fonte proteica.` : "";
             document.getElementById("nota-archivio").textContent = varianti.length
                 ? `📚 Piatto dell'archivio: gli ingredienti sono quelli della sua ricetta (Gestione piatti).${scegliVariante}`
@@ -654,20 +663,42 @@
             };
         }
 
+        // Il contorno generato va tolto se la nuova pietanza non lo vuole. Uno
+        // bloccato resta. Si toglie solo se la pietanza di prima lo voleva: i
+        // lucchetti non si salvano, e accanto alle altre si considera messo a mano.
+        // Con lo stesso id il piatto non e' cambiato, anche se l'elenco e' vecchio.
+        function togliContornoGenerato(giorno, momento, prima, dopo) {
+            if (!vuoleContorno(prima) || vuoleContorno(dopo) || prima.id === dopo.id) return null;
+            if (!ultimoMenuServer || trovaBlocco(giorno, momento, "contorno") !== -1) return null;
+            const { pasto } = pastoDellaCella(giorno, momento, "contorno");
+            scriviCella({ giorno, momento, ruolo: "contorno" }, null, false);
+            return pasto;
+        }
+
         function bloccaPiatto(giorno, momento, ruolo, piatto) {
             const prima = pastoDellaCella(giorno, momento, ruolo).pasto;
             const indice = trovaBlocco(giorno, momento, ruolo);
-            if (indice !== -1) pastiBloccati.splice(indice, 1);
-            pastiBloccati.push({ giorno, momento, ruolo, piatto });
-            // Il contorno generato va tolto se la nuova pietanza non lo vuole. Uno
-            // bloccato resta. Si toglie solo se la pietanza di prima lo voleva: i
-            // lucchetti non si salvano, e accanto alle altre si considera messo a mano.
-            if (ruolo === "pietanza" && vuoleContorno(prima) && !vuoleContorno(piatto) && ultimoMenuServer
-                    && trovaBlocco(giorno, momento, "contorno") === -1) {
-                scriviCella({ giorno, momento, ruolo: "contorno" }, null, false);
+            const giaTolto = indice !== -1 ? contorniTolti.get(pastiBloccati.splice(indice, 1)[0]) : null;
+            const blocco = { giorno, momento, ruolo, piatto };
+            pastiBloccati.push(blocco);
+            if (ruolo === "pietanza") {
+                // Cambiando piu' volte si ricorda il contorno di partenza.
+                const tolto = togliContornoGenerato(giorno, momento, prima, piatto);
+                if (giaTolto || tolto) contorniTolti.set(blocco, giaTolto || tolto);
             }
             chiudiEditor();
             renderTable();
+        }
+
+        // Sbloccando torna la pietanza di prima, e con lei il contorno tolto se
+        // nel frattempo la cella non ne ha avuto un altro.
+        function togliBlocco(indice) {
+            const [blocco] = pastiBloccati.splice(indice, 1);
+            const contorno = contorniTolti.get(blocco);
+            if (!contorno) return;
+            const { giorno, momento } = blocco;
+            const cella = pastoDellaCella(giorno, momento, "contorno");
+            if (!cella.pasto && !cella.nessuno) scriviCella({ giorno, momento, ruolo: "contorno" }, contorno, false);
         }
 
         // Crea il piatto in archivio (con la sua ricetta) e restituisce il
@@ -758,7 +789,7 @@
         function rimuoviBlocco() {
             const { giorno, momento, ruolo } = datiEditor();
             const indice = trovaBlocco(giorno, momento, ruolo);
-            if (indice !== -1) pastiBloccati.splice(indice, 1);
+            if (indice !== -1) togliBlocco(indice);
             chiudiEditor();
             renderTable();
         }
@@ -768,7 +799,7 @@
 
             const indice = trovaBlocco(giorno, momento, ruolo);
             if (indice !== -1) {
-                pastiBloccati.splice(indice, 1);
+                togliBlocco(indice);
             } else {
                 const { pasto } = pastoDellaCella(giorno, momento, ruolo);
                 if (pasto && !eSegnapostoManca(pasto)) {
@@ -896,6 +927,7 @@
                 }
                 const data = await res.json();
                 ultimoMenuServer = data.tabella;
+                contorniTolti = new WeakMap();  // erano del menu di prima
                 renderTable();
             } catch (e) {
                 console.error(e);
