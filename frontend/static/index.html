@@ -190,6 +190,10 @@
         let presenze = {};
         // Il contenuto dell'ultimo menu salvato o aperto (vedi firmaMenu).
         let firmaSalvata = null;
+        // La firma dello stesso menu come lo restituisce il server, che salvando
+        // riscrive qualcosa (nomi degli ingredienti, quantita', persone dei pasti
+        // vuoti): dopo un login si confronta solo con un'altra sua risposta.
+        let versioneServer = null;
         // I piatti cella per cella dopo l'ultima generazione, apertura o
         // salvataggio (vedi celleDiPartenza).
         let cellePartenza = {};
@@ -276,7 +280,7 @@
                 cellePartenza = bozza.cellePartenza;
                 // Il menu salvato da cui parte la bozza non e' piu' quello sul server:
                 // senza dataOrigine il salvataggio chiede prima di sovrascriverlo.
-                const cambiato = bozza.versioneServer !== firmaSalvata;
+                const cambiato = bozza.versioneServer !== versioneServer;
                 dataOrigine = cambiato ? null : bozza.dataOrigine;
                 presenze = bozza.presenze;
                 document.getElementById("persone").value = bozza.persone;
@@ -356,7 +360,7 @@
                 contorniTolti: tolti,
                 aMano: piattiInOrdine(ultimoMenuServer, pastiBloccati, tolti).map(p => messiAMano.has(p)),
                 cellePartenza,
-                versioneServer: firmaSalvata,
+                versioneServer,
                 data: formattaDataLocale(dataCorrente),
                 dataOrigine,
                 presenze,
@@ -431,6 +435,7 @@
             document.getElementById("persone").value = settimana.persone;
             presenze = Object.fromEntries(settimana.presenze.map(p => [`${p.giorno}_${p.momento}`, p.persone]));
             firmaSalvata = firmaMenu(menuAVideo());
+            versioneServer = firmaMenu(settimana);
             cellePartenza = celleDiPartenza();
             return true;
         }
@@ -1099,12 +1104,11 @@
             return GIORNI_KEY.some(g => MOMENTI.some(m => menu.tabella[g][m].length > 0));
         }
 
-        // Di un piatto, cio' che il salvataggio registra. Gli ingredienti per
-        // chiave: il server ne riscrive il nome come in catalogo.
+        // Di un piatto, cio' che il salvataggio registra.
         function improntaPiatto(p) {
             const ricetta = p.id === ID_SEGNAPOSTO ? p.ingredienti ?? [] : [];
             return JSON.stringify([p.id, p.nome, p.proteina ?? null,
-                                   ricetta.map(r => [chiaveIngrediente(r.nome), r.quantita ?? null, r.unita, Boolean(r.dispensa)])]);
+                                   ricetta.map(r => [r.nome, r.quantita ?? null, r.unita, Boolean(r.dispensa)])]);
         }
 
         // La data piu' cio' che il salvataggio registra: lo stesso piatto ripreso
@@ -1161,6 +1165,13 @@
                 && !contornoMossoDaSolo(c));
         }
 
+        // null se non si riesce a leggerla: dopo un login si avvisa per prudenza.
+        async function rileggiVersione(dataIso) {
+            const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
+            const settimana = res.ok ? await res.json().catch(() => null) : null;
+            return settimana && firmaMenu(settimana);
+        }
+
         // Salva il menu (e con lui la sua lista della spesa, che il server
         // rigenera nella stessa transazione). true se riuscito.
         async function salvaSuServer() {
@@ -1190,6 +1201,8 @@
                 cellePartenza = salvate;
                 history.replaceState(null, "", `?settimana=${dataOrigine}`);
                 aggiornaBanner();
+                versioneServer = null;
+                versioneServer = await rileggiVersione(dataOrigine);
                 return true;
             } catch (errore) {
                 console.error(errore);
@@ -1263,6 +1276,7 @@
             if (haModificheNonSalvate()
                 && !confirm("Ci sono modifiche non salvate: svuotando si perdono. Continuare?")) return;
             firmaSalvata = null;
+            versioneServer = null;
             cellePartenza = {};
             pastiBloccati = [];
             presenze = {};
