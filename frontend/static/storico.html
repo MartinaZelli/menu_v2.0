@@ -63,6 +63,8 @@
 
         let settimane = [];
         let selezionata = null;
+        // Numero dell'ultima richiesta di una settimana: conta solo la sua risposta.
+        let ultimaRichiesta = 0;
 
         async function caricaElenco() {
             const res = await chiamaServer("/menu/settimane");
@@ -92,10 +94,11 @@
         async function apriSettimana(dataIso) {
             selezionata = dataIso;
             disegnaElenco();
+            const richiesta = ++ultimaRichiesta;
             const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
             const settimana = res.ok ? await res.json() : null;
             // Nel frattempo ne e' stata scelta un'altra: questa risposta e' vecchia.
-            if (dataIso !== selezionata) return;
+            if (richiesta !== ultimaRichiesta) return;
             if (!settimana) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
                 selezionata = dataAperta();
@@ -326,7 +329,10 @@
                 return;
             }
             mostraMessaggio(`Menu del ${descrizione} eliminato.`);
-            if (selezionata === eliminata) selezionata = null;
+            if (selezionata === eliminata) {
+                selezionata = null;
+                ultimaRichiesta++;
+            }
             if (dataAperta() === eliminata) {
                 settimanaAperta = null;
                 document.getElementById("dettaglio").innerHTML = `<p class="vuoto-grande">Scegli una settimana dall'elenco.</p>`;

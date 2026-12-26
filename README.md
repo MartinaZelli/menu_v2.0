@@ -386,8 +386,11 @@ della settimana (avanzi), il totale da cucinare in una volta. Nel generatore
 le schede si scambiano trascinandole con il mouse (pietanza su pietanza,
 contorno su contorno; non sugli schermi touch). Scambiando due pietanze di cui
 una sola vuole il contorno, quello generato la segue. Scegliendo per un pasto
-un piatto che non lo vuole, il contorno generato sparisce, e torna togliendo il
-blocco o scegliendo un piatto che lo vuole. Le date si scrivono gg/mm/aaaa in
+un piatto che non lo vuole, il contorno generato sparisce, e torna scegliendo un
+piatto che lo vuole, o togliendo il blocco se la pietanza che resta lo vuole.
+Togliendo il blocco torna il piatto generato o salvato che stava sotto; se non ce
+n'è uno, quello scelto resta nella cella, e dall'editor «Togli dal menù» la
+svuota. Le date si scrivono gg/mm/aaaa in
 qualunque lingua del browser; tutte le finestre hanno la X in alto, che resta
 visibile mentre il contenuto scorre.
 
