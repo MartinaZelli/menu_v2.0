@@ -963,9 +963,9 @@ Da fare **a mano**, nei rispettivi repo — la traccia completa è in `NOTE_LAB.
 
 - [ ] Kubernetes: `readinessProbe` e `livenessProbe` in `20-web-deployment.yaml`
 - [ ] Ansible: `LB_CHECK_PATH` da `/piatti.html` a `/health/ready`
-- [ ] Prima di aggiornare l'immagine: le colonne `proteina_manuale`, `ruolo` e
-  `persone` (migrazioni 0003/0004/0005), che `popola_db.py` non aggiunge a un
-  database esistente
+- [ ] Prima di aggiornare l'immagine: le colonne `proteina_manuale`, `ruolo`,
+  `persone` e `vuole_contorno` (migrazioni 0003/0004/0005/0007), che
+  `popola_db.py` non aggiunge a un database esistente
 - [ ] Attenzione: senza `imagePullPolicy` i nodi tengono `:v2` in cache, e il
   ruolo Ansible gira con `build: policy` — in entrambi i casi il codice nuovo
   può non arrivare mai, senza alcun errore
