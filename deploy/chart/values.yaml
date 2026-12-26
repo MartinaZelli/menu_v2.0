@@ -101,10 +101,18 @@ controllers:
         image: *appImage
         env:
           <<: *dbEnv
-          # Uvicorn legge X-Forwarded-Proto solo dagli IP elencati qui (default
-          # 127.0.0.1): senza, dietro Traefik in TLS i redirect (es. /docs/ ->
-          # /docs) uscirebbero in http://. "*" e' accettabile perche' il pod e'
-          # raggiungibile solo dall'interno del cluster, tramite l'Ingress.
+          # Uvicorn legge X-Forwarded-Proto e X-Forwarded-For solo dagli IP
+          # elencati qui (default "127.0.0.1,::1", cioe' solo il pod stesso):
+          # senza, dietro Traefik in TLS i redirect (es. /docs/ -> /docs)
+          # uscirebbero in http://.
+          # "*" vuol dire fidarsi di CHIUNQUE raggiunga il pod: e' sicuro solo
+          # se ci arriva soltanto l'Ingress controller. Il chart NON lo
+          # garantisce: serve una NetworkPolicy, che deve creare il cluster.
+          # Senza, un altro pod puo' chiamare il Service saltando l'Ingress (e
+          # la sua autenticazione) e falsificare questi header.
+          # Non si elenca l'IP di Traefik perche' cambia quando il pod viene
+          # ricreato. Indicare la rete dei pod (CIDR, che uvicorn accetta) non
+          # basterebbe, perche' comprende anche gli altri pod.
           FORWARDED_ALLOW_IPS: "*"
         securityContext: *appSecurityContext
         probes:
