@@ -9,6 +9,9 @@ set -euo pipefail
 
 readonly TENTATIVI=30
 readonly ATTESA=1
+# Secondi concessi a ogni risposta: senza un limite curl aspetterebbe per sempre
+# un server che accetta la connessione e non risponde.
+readonly MAX_RISPOSTA=5
 readonly UID_GID="1000:1000"
 readonly PORTA_CONTENITORE=8000
 readonly PASSWORD="verifica"
@@ -78,7 +81,7 @@ readonly BASE="http://127.0.0.1:$porta"
 
 pronto=no
 for _ in $(seq "$TENTATIVI"); do
-    if curl -fsS -o /dev/null "$BASE/health/ready" 2> /dev/null; then
+    if curl --max-time "$MAX_RISPOSTA" -fsS -o /dev/null "$BASE/health/ready" 2> /dev/null; then
         pronto=si
         break
     fi
@@ -89,12 +92,12 @@ done
 for percorso in health/live docs docs/scalar openapi.json menu/elenco-piatti \
     menu/ingredienti menu/ricette menu/settimane; do
     # || true: se l'app cade, curl scrive 000 e ci pensa la riga sotto.
-    ottenuto=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$percorso" || true)
+    ottenuto=$(curl --max-time "$MAX_RISPOSTA" -s -o /dev/null -w '%{http_code}' "$BASE/$percorso" || true)
     [ "$ottenuto" = 200 ] || fallisci "/$percorso risponde $ottenuto, atteso 200"
 done
 
 # 200 con un elenco vuoto vorrebbe dire migrazioni passate senza il dataset.
-piatti=$(curl -s "$BASE/menu/elenco-piatti") \
+piatti=$(curl --max-time "$MAX_RISPOSTA" -s "$BASE/menu/elenco-piatti") \
     || fallisci "/menu/elenco-piatti non risponde"
 [[ "$piatti" == *'"id":'* ]] || fallisci "/menu/elenco-piatti e' vuoto"
 

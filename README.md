@@ -584,6 +584,7 @@ Si possono lanciare in locale: test, linter e immagini con i comandi di questa
 sezione, il chart con:
 
 ```bash
+helm repo add bjw-s https://bjw-s-labs.github.io/helm-charts/
 helm dependency build deploy/chart
 helm lint deploy/chart --strict
 helm template menu deploy/chart --set ingress.main.enabled=true

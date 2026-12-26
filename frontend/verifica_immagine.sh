@@ -6,6 +6,9 @@ set -euo pipefail
 
 readonly TENTATIVI=30
 readonly ATTESA=1
+# Secondi concessi a ogni risposta: senza un limite curl aspetterebbe per sempre
+# un server che accetta la connessione e non risponde.
+readonly MAX_RISPOSTA=5
 readonly UID_GID="101:101"
 readonly PORTA_CONTENITORE=8080
 readonly CACHE_ATTESA="no-cache"
@@ -40,7 +43,7 @@ readonly BASE="http://127.0.0.1:$porta"
 
 pronto=no
 for _ in $(seq "$TENTATIVI"); do
-    if curl -fsS -o /dev/null "$BASE/index.html" 2> /dev/null; then
+    if curl --max-time "$MAX_RISPOSTA" -fsS -o /dev/null "$BASE/index.html" 2> /dev/null; then
         pronto=si
         break
     fi
@@ -51,7 +54,7 @@ done
 # || true, qui e sotto: se nginx cade curl esce con errore, ma il codice diventa
 # 000 (o le intestazioni restano vuote) e il controllo che segue chiama fallisci.
 codice() {
-    curl -s -o /dev/null -w '%{http_code}' "$@" || true
+    curl --max-time "$MAX_RISPOSTA" -s -o /dev/null -w '%{http_code}' "$@" || true
 }
 
 for percorso in index.html piatti.html storico.html ingredienti.html comune.js comune.css; do
@@ -59,14 +62,14 @@ for percorso in index.html piatti.html storico.html ingredienti.html comune.js c
     [ "$ottenuto" = 200 ] || fallisci "/$percorso risponde $ottenuto, atteso 200"
 done
 
-intestazioni=$(curl -s -D - -o /dev/null "$BASE/index.html" || true)
+intestazioni=$(curl --max-time "$MAX_RISPOSTA" -s -D - -o /dev/null "$BASE/index.html" || true)
 cache=$(echo "$intestazioni" | grep -i '^cache-control:' | sed 's/^[^:]*: *//' | tr -d '\r' || true)
 [ "$cache" = "$CACHE_ATTESA" ] || fallisci "Cache-Control di /index.html e' '$cache', atteso '$CACHE_ATTESA'"
 
 etag=$(echo "$intestazioni" | grep -i '^etag:' | sed 's/^[^:]*: *//' | tr -d '\r' || true)
 [ -n "$etag" ] || fallisci "ETag assente su /index.html"
 
-intestazioni304=$(curl -s -D - -o /dev/null -H "If-None-Match: $etag" "$BASE/index.html" || true)
+intestazioni304=$(curl --max-time "$MAX_RISPOSTA" -s -D - -o /dev/null -H "If-None-Match: $etag" "$BASE/index.html" || true)
 stato304=$(echo "$intestazioni304" | head -n 1 | awk '{print $2}')
 [ "$stato304" = 304 ] || fallisci "If-None-Match risponde $stato304, atteso 304"
 cache304=$(echo "$intestazioni304" | grep -i '^cache-control:' | sed 's/^[^:]*: *//' | tr -d '\r' || true)
