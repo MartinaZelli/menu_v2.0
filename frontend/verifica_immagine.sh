@@ -51,10 +51,12 @@ for _ in $(seq "$TENTATIVI"); do
 done
 [ "$pronto" = si ] || fallisci "/index.html non risponde dopo $TENTATIVI tentativi"
 
-# || true, qui e sotto: se nginx cade curl esce con errore, ma il codice diventa
-# 000 (o le intestazioni restano vuote) e il controllo che segue chiama fallisci.
+# Se curl fallisce, il suo codice di uscita si aggiunge a quello HTTP e il
+# confronto che segue chiama fallisci: con il corpo bloccato dopo le intestazioni,
+# %{http_code} da solo vale 200. Le chiamate con -D - piu' sotto guardano solo le
+# intestazioni e tengono || true: se non arrivano, restano vuote.
 codice() {
-    curl --max-time "$MAX_RISPOSTA" -s -o /dev/null -w '%{http_code}' "$@" || true
+    curl --max-time "$MAX_RISPOSTA" -s -o /dev/null -w '%{http_code}' "$@" || echo " (curl: $?)"
 }
 
 for percorso in index.html piatti.html storico.html ingredienti.html comune.js comune.css; do

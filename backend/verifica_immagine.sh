@@ -91,8 +91,9 @@ done
 
 for percorso in health/live docs docs/scalar openapi.json menu/elenco-piatti \
     menu/ingredienti menu/ricette menu/settimane; do
-    # || true: se l'app cade, curl scrive 000 e ci pensa la riga sotto.
-    ottenuto=$(curl --max-time "$MAX_RISPOSTA" -s -o /dev/null -w '%{http_code}' "$BASE/$percorso" || true)
+    # Se curl fallisce, il suo codice di uscita si aggiunge a quello HTTP e ci
+    # pensa la riga sotto: con il corpo bloccato, %{http_code} da solo vale 200.
+    ottenuto=$(curl --max-time "$MAX_RISPOSTA" -s -o /dev/null -w '%{http_code}' "$BASE/$percorso" || echo " (curl: $?)")
     [ "$ottenuto" = 200 ] || fallisci "/$percorso risponde $ottenuto, atteso 200"
 done
 
