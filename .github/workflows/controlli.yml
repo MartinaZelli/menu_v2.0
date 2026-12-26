@@ -93,3 +93,23 @@ jobs:
       # L'Ingress e' spento di default: senza accenderlo, un errore nei suoi
       # percorsi non si vedrebbe.
       - run: helm template menu deploy/chart --set ingress.main.enabled=true > /dev/null
+      # Anche il backup e' spento di default. Non basta che il template riesca:
+      # se menu.backupValues non e' YAML valido esce con 0, senza CronJob, e
+      # anche un CronJob senza volume e' accettato. Si controlla il risultato.
+      - name: chart con il backup acceso
+        run: |
+          render=$(helm template menu deploy/chart --set backup.enabled=true)
+          # Il documento del tipo indicato che si chiama menu-backup.
+          documento() {
+            awk -v RS='\n---\n' -v tipo="$1" \
+              '$0 ~ "\nkind: " tipo "\n" && /\n  name: menu-backup\n/' <<<"$render"
+          }
+          errore() {
+            echo "::error::backup acceso: $1"
+            exit 1
+          }
+          cronjob=$(documento CronJob)
+          [[ -n $cronjob ]] || errore "manca il CronJob menu-backup"
+          [[ -n $(documento PersistentVolumeClaim) ]] || errore "manca il PVC menu-backup"
+          [[ $cronjob == *"claimName: menu-backup"* && $cronjob =~ mountPath:\ /backup($'\n'|$) ]] ||
+            errore "il CronJob non monta il volume menu-backup in /backup"

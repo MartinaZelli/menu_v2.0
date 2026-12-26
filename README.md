@@ -762,20 +762,83 @@ chart viene disinstallato.
 
 `persistence.backup.storageClass` e `.size` si scelgono **prima della prima
 accensione**. Con `local-path` cambiare `size` dopo fa fallire l'upgrade (`only
-dynamically provisioned pvc can be resized`); una `storageClass` inesistente
-lascia MySQL `Pending` e l'app ferma (i dati restano intatti). Per recuperare
-(con Flux, prima sospendi l'HelmRelease):
+dynamically provisioned pvc can be resized`) e MySQL continua a girare; una
+`storageClass` inesistente alla prima accensione lascia MySQL `Pending` e l'app
+ferma (i dati restano intatti).
+
+Per recuperare:
+
+**1. Torna ai valori di prima.**
+
+Con Flux (homelab) riporta com'erano, nel repo che contiene l'HelmRelease, **solo
+i valori del backup** (`backup` e `persistence.backup`), poi unisci. `git revert`
+va bene solo se quel commit non cambiava altro: se aggiornava anche la versione
+del chart, tornerebbe indietro anche l'app, che può non partire su un database
+già migrato. **Non usare `helm rollback`**: fallisce con
+`conflict ... with "helm-controller"`, perché quei campi li gestisce Flux. Non
+serve sospenderlo. Controlla che i valori siano arrivati nel cluster:
 
 ```bash
-helm rollback menu -n menu
-kubectl -n menu delete pod menu-mysql-0          # non si sostituisce da solo
+kubectl -n menu get helmrelease menu \
+  -o jsonpath='{.spec.values.backup}{"\n"}{.spec.values.persistence.backup}{"\n"}'
+```
+
+Devi vedere i valori di prima (righe vuote se prima non c'erano). Se vedi ancora
+quelli guasti **non andare avanti**: Flux può applicare la modifica solo quando
+smette di aspettare quella precedente, nel homelab fino a circa 20 minuti.
+
+Senza Flux torna all'ultima revisione buona **con la stessa versione del chart**
+(colonna `CHART`). Il numero va sempre indicato: senza, Helm va alla revisione
+corrente meno una, che può essere quella guasta. Un upgrade lanciato senza
+`--wait` risulta `deployed` anche se non funziona.
+
+```bash
+helm -n menu history menu
+helm -n menu get values menu --revision NUMERO   # i valori di quella revisione
+helm rollback menu NUMERO -n menu
+```
+
+Se nessuna revisione buona ha quella versione del chart, non fare il rollback:
+rilancia `helm upgrade` con la versione attuale e `backup.enabled=false`.
+
+**2. Guarda MySQL.** Se è `1/1`, non c'è altro da sbloccare: vai al punto 4.
+
+```bash
+kubectl -n menu get pod menu-mysql-0
+```
+
+**3. Sbloccalo.** Prima controlla che lo StatefulSet non chieda più il volume
+`backup`:
+
+```bash
+kubectl -n menu get statefulset menu-mysql \
+  -o jsonpath='{.spec.template.spec.volumes[*].name}{"\n"}'
+```
+
+Se `backup` c'è ancora: con Flux, sta finendo l'upgrade guasto, aspetta che scada
+il suo timeout (nel homelab 15 minuti); senza Flux, la revisione scelta aveva il
+backup acceso, torna al punto 1. Poi il pod va cancellato, perché non si
+sostituisce da solo:
+
+```bash
+kubectl -n menu delete pod menu-mysql-0
 # cancella il volume dei backup SOLO se è Pending: se è Bound contiene i dump
 [[ $(kubectl -n menu get pvc menu-backup -o jsonpath='{.status.phase}') == Pending ]] &&
   kubectl -n menu delete pvc menu-backup
 ```
 
-Poi correggi i valori e rifai l'upgrade. **Il PVC `menu-mysql-data` non va mai
-toccato**: è il database.
+Finché il pod è fermo, Flux ripete il rollback senza arrendersi: cancellato il
+pod, riesce il tentativo in corso o quello successivo.
+
+**4. Controlla e riaccendi.** Aspetta che MySQL sia `1/1` (con Flux anche
+l'HelmRelease `READY True`), poi riaccendi il backup con i valori corretti.
+
+```bash
+kubectl -n menu get pod menu-mysql-0
+kubectl -n menu get helmrelease menu   # solo con Flux
+```
+
+**Il PVC `menu-mysql-data` non va mai toccato**: è il database.
 
 ⚠️ Il volume sta sullo stesso disco del database: protegge dagli errori, **non
 dalla rottura del disco**. La copia fuori dal nodo non è compito del chart: la
