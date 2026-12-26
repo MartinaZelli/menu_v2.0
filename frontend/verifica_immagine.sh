@@ -64,6 +64,15 @@ for percorso in index.html piatti.html storico.html ingredienti.html comune.js c
     [ "$ottenuto" = 200 ] || fallisci "/$percorso risponde $ottenuto, atteso 200"
 done
 
+# Con fetch() diretto una pagina salterebbe la gestione della fine sessione,
+# che sta in chiamaServer() di comune.js.
+for percorso in index.html piatti.html storico.html ingredienti.html; do
+    pagina=$(curl --max-time "$MAX_RISPOSTA" -fsS "$BASE/$percorso") || fallisci "/$percorso non si scarica"
+    if grep -nE '(^|[^[:alnum:]_])fetch\(' <<< "$pagina"; then
+        fallisci "/$percorso chiama fetch() invece di chiamaServer()"
+    fi
+done
+
 intestazioni=$(curl --max-time "$MAX_RISPOSTA" -s -D - -o /dev/null "$BASE/index.html" || true)
 cache=$(echo "$intestazioni" | grep -i '^cache-control:' | sed 's/^[^:]*: *//' | tr -d '\r' || true)
 [ "$cache" = "$CACHE_ATTESA" ] || fallisci "Cache-Control di /index.html e' '$cache', atteso '$CACHE_ATTESA'"

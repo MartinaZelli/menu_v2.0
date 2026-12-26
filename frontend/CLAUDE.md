@@ -18,6 +18,8 @@ Finestre: `<dialog class="finestra">` con `testataFinestra()` (X fissa in alto) 
 
 Il frontend chiama il backend con percorsi relativi (`chiamaServer("/menu/...")`): le due applicazioni condividono l'host e la divisione per percorso la fanno l'Ingress del chart, il proxy di compose e HAProxy nel lab. Le risposte di storico e generatore hanno la stessa forma (`Risposta`), quindi la stessa funzione le disegna e le risalva. Il riferimento delle API è su `/docs/scalar`.
 
+`chiamaServer()` (in `comune.js`) è `fetch` più la fine della sessione del proxy di login: su un 401 chiede `/oauth2/auth` e, se risponde 401, salva in `sessionStorage` ciò che non è salvato e ricarica la pagina (una volta, non più di una ogni 10 secondi). Senza proxy il 401 arriva a chi ha chiamato. Un editor registra i suoi valori con `registraBozza(nome, leggi)` e, a dati caricati, li riprende con `riprendiBozza(nome)`; nulla viene inviato da solo.
+
 ## Immagine
 
 - [Dockerfile](Dockerfile): `nginx/nginx-unprivileged` (alpine slim), uid/gid 101, porta 8080. I file di default dell'immagine (`index.html`, `50x.html`) vengono rimossi.

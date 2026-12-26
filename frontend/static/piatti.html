@@ -502,6 +502,19 @@
         let inModifica = null;
         let modificaIniziale = null;
 
+        function campiModifica() {
+            return {
+                nome: document.getElementById("mod-nome").value,
+                proteina: document.getElementById("mod-proteina").value,
+                stagione: document.getElementById("mod-stagione").value,
+                tipologia: document.getElementById("mod-tipologia").value,
+                tempo: document.getElementById("mod-tempo").value,
+                lavoro: document.getElementById("mod-lavoro").checked,
+                contorno: document.getElementById("mod-contorno").checked,
+                ricetta: leggiEditorIngredienti(document.getElementById("mod-ingredienti")).righe,
+            };
+        }
+
         function notaStaccati(quanti) {
             return quanti ? ` ${quanti} pasti nei menu salvati conservano la versione precedente.` : "";
         }
@@ -598,8 +611,62 @@
         document.getElementById("pannello-aggiungi").addEventListener("toggle", evento => {
             if (evento.target.open) righeDelForm()[0].querySelector("[data-campo=nome]").focus();
         });
-        caricaPiatti();
-        caricaCatalogo();
+        // Le bozze lasciate prima del login tornano a dati caricati: servono
+        // l'archivio (finestra di modifica) e il catalogo (righe delle ricette).
+        Promise.all([caricaPiatti(), caricaCatalogo()]).finally(() => {
+            const testi = ["nome", "proteina", "stagione", "tipologia", "tempo"];
+            const nuovi = riprendiBozza("nuovi");
+            if (Array.isArray(nuovi) && nuovi.length && nuovi.every(v =>
+                    testi.every(campo => typeof v?.[campo] === "string") && righeRicettaValide(v.ricetta))) {
+                document.getElementById("righe-nuove").innerHTML = "";
+                document.getElementById("pannello-aggiungi").open = true;
+                for (const valori of nuovi) {
+                    aggiungiRiga();
+                    const riga = righeDelForm().at(-1);
+                    for (const campo of testi) riga.querySelector(`[data-campo=${campo}]`).value = valori[campo];
+                    riga.querySelector("[data-campo=adatto_al_lavoro]").checked = Boolean(valori.adatto_al_lavoro);
+                    riga.querySelector("[data-campo=vuole_contorno]").checked = Boolean(valori.vuole_contorno);
+                    aggiornaSpuntaContorno(riga.querySelector("[data-campo=tipologia]"),
+                                           riga.querySelector("[data-campo=vuole_contorno]"));
+                    if (valori.ricetta.length) {
+                        const editor = riga.ricetta.querySelector(".editor-ricetta");
+                        disegnaEditorIngredienti(editor, valori.ricetta);
+                        editor.dispatchEvent(new Event("input"));  // aggiorna il conteggio
+                    }
+                    if (valori.ricettaAperta) apriChiudiRicetta(riga);
+                }
+            }
+
+            const modifica = riprendiBozza("modifica");
+            if (modifica && tuttiPiatti.some(p => p.id === modifica.id)
+                    && testi.every(campo => typeof modifica[campo] === "string") && righeRicettaValide(modifica.ricetta)) {
+                apriModifica(modifica.id);
+                for (const campo of testi) document.getElementById(`mod-${campo}`).value = modifica[campo];
+                document.getElementById("mod-lavoro").checked = Boolean(modifica.lavoro);
+                const contorno = document.getElementById("mod-contorno");
+                aggiornaSpuntaContorno(document.getElementById("mod-tipologia"), contorno);
+                if (typeof modifica.contorno === "boolean") contorno.checked = modifica.contorno;
+                disegnaEditorIngredienti(document.getElementById("mod-ingredienti"), modifica.ricetta);
+            }
+
+            registraBozza("nuovi", () => {
+                const righe = righeDelForm();
+                if (righe.every(r => rigaVuota(r) && !ricettaDellaRiga(r).righe.length)) return undefined;
+                return righe.map(riga => ({
+                    ...Object.fromEntries(testi.map(campo => [campo, riga.querySelector(`[data-campo=${campo}]`).value])),
+                    adatto_al_lavoro: riga.querySelector("[data-campo=adatto_al_lavoro]").checked,
+                    vuole_contorno: riga.querySelector("[data-campo=vuole_contorno]").checked,
+                    ricetta: ricettaDellaRiga(riga).righe,
+                    ricettaAperta: !riga.ricetta.classList.contains("chiusa"),
+                }));
+            });
+            registraBozza("modifica", () => {
+                if (!document.getElementById("dialogo-modifica").open
+                        || statoDellaModifica() === modificaIniziale) return undefined;
+                // La casella del contorno solo se toccata, come in salvaModifica().
+                return { id: inModifica.id, ...campiModifica(), contorno: contornoModificato(inModifica) };
+            });
+        });
     </script>
 </body>
 </html>

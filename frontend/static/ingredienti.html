@@ -289,7 +289,28 @@
         }
 
         document.getElementById("filtro-unita").innerHTML += UNITA.map(u => `<option value="${u}">${u}</option>`).join("");
-        carica();
+        // La modifica lasciata prima del login torna a catalogo caricato.
+        carica().finally(() => {
+            const bozza = riprendiBozza("modifica");
+            if (typeof bozza?.nome === "string" && typeof bozza.unita === "string"
+                    && ingredienti.some(i => i.id === bozza.id)) {
+                apriModifica(bozza.id);
+                document.getElementById("mod-nome").value = bozza.nome;
+                document.getElementById("mod-unita").value = bozza.unita;
+                document.getElementById("mod-dispensa").checked = Boolean(bozza.dispensa);
+                aggiornaAvviso();
+            }
+            registraBozza("modifica", () => {
+                if (!document.getElementById("dialogo-modifica").open) return undefined;
+                const nome = document.getElementById("mod-nome").value;
+                const unita = document.getElementById("mod-unita").value;
+                const dispensa = document.getElementById("mod-dispensa").checked;
+                if (nome === selezionato.nome && unita === selezionato.unita && dispensa === selezionato.dispensa) {
+                    return undefined;
+                }
+                return { id: selezionato.id, nome, unita, dispensa };
+            });
+        });
     </script>
 </body>
 </html>

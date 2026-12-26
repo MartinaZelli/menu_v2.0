@@ -30,21 +30,99 @@ function escapeHtml(valore) {
         .replaceAll("'", "&#39;");
 }
 
-// --- Server ------------------------------------------------------------------
+// --- Server e sessione -------------------------------------------------------
 
 const STATO_NON_TROVATO = 404;
 const STATO_NON_RAGGIUNGIBILE = 503;
+const STATO_NON_AUTENTICATO = 401;
 
-// fetch() rigetta quando la rete manca, e il pulsante premuto non direbbe
-// nulla. Si restituisce una risposta di errore: ogni chiamante la mostra gia'.
-async function chiamaServer(indirizzo, opzioni) {
+// L'app sta dietro un proxy di login: a sessione finita le API rispondono 401,
+// e solo ricaricando la pagina si passa dal login e si torna qui. Cio' che non
+// e' ancora salvato si mette in sessionStorage, solo in quel momento.
+// Le pagine non hanno avvisi "vuoi lasciare la pagina?" (beforeunload): se ne
+// nasce uno, deve tacere quando il salvataggio qui sotto e' riuscito.
+
+const PREFISSO_BOZZA = "menu:bozza:";
+const CHIAVE_RICARICA = "menu:ricarica-sessione";
+// Se anche dopo il login le API rispondono 401, non si ricarica all'infinito.
+const PAUSA_RICARICA_MS = 10000;
+
+// Nome dell'editor -> funzione che ne restituisce i valori non salvati.
+const bozze = new Map();
+let controlloSessione = null;
+let paginaInUscita = false;
+
+// leggi() restituisce un valore da JSON, o undefined se non c'e' nulla da salvare.
+function registraBozza(nome, leggi) {
+    bozze.set(nome, leggi);
+}
+
+// L'indirizzo fa parte della chiave: una bozza torna solo sulla sua pagina.
+function chiaveBozza(nome) {
+    return `${PREFISSO_BOZZA}${location.pathname}${location.search}:${nome}`;
+}
+
+// Legge e cancella subito la bozza lasciata prima del login; undefined se non
+// c'e' o non e' leggibile. La forma la controlla chi la usa.
+function riprendiBozza(nome) {
     try {
-        return await fetch(indirizzo, opzioni);
+        const testo = sessionStorage.getItem(chiaveBozza(nome));
+        if (testo === null) return undefined;
+        sessionStorage.removeItem(chiaveBozza(nome));
+        return JSON.parse(testo);
+    } catch (errore) {
+        console.error(errore);
+        return undefined;
+    }
+}
+
+// Come fetch, per le API dell'app. fetch() rigetta quando la rete manca, e il
+// pulsante premuto non direbbe nulla: si restituisce una risposta di errore, che
+// ogni chiamante mostra gia'. A sessione finita ricarica la pagina e la
+// promessa resta in sospeso: chi chiama non deve mostrare errori mentre si va
+// al login. Senza proxy (sviluppo) il 401 torna a chi ha chiamato.
+async function chiamaServer(indirizzo, opzioni) {
+    let risposta;
+    try {
+        risposta = await fetch(indirizzo, opzioni);
     } catch (errore) {
         console.error(errore);
         const corpo = JSON.stringify({ detail: "Server non raggiungibile!" });
         return new Response(corpo, { status: STATO_NON_RAGGIUNGIBILE });
     }
+    if (risposta.status !== STATO_NON_AUTENTICATO) return risposta;
+
+    // Un 401 non basta: la conferma e' del proxy. Una sola domanda anche se
+    // falliscono piu' chiamate insieme.
+    controlloSessione ??= fetch("/oauth2/auth", { cache: "no-store" })
+        .then(prova => prova.status === STATO_NON_AUTENTICATO, () => false);
+    const scaduta = await controlloSessione;
+    if (paginaInUscita) return new Promise(() => {});
+    if (!scaduta) {
+        controlloSessione = null;
+        return risposta;
+    }
+    // Se lo storage non funziona si ricarica lo stesso.
+    try {
+        if (Date.now() - Number(sessionStorage.getItem(CHIAVE_RICARICA)) < PAUSA_RICARICA_MS) {
+            controlloSessione = null;
+            return risposta;
+        }
+        sessionStorage.setItem(CHIAVE_RICARICA, String(Date.now()));
+    } catch (errore) {
+        console.error(errore);
+    }
+    paginaInUscita = true;
+    for (const [nome, leggi] of bozze) {
+        try {
+            const valore = leggi();
+            if (valore !== undefined) sessionStorage.setItem(chiaveBozza(nome), JSON.stringify(valore));
+        } catch (errore) {
+            console.error(errore);
+        }
+    }
+    location.reload();
+    return new Promise(() => {});
 }
 
 // --- Date --------------------------------------------------------------------
@@ -427,6 +505,11 @@ function statoDelModulo(modulo, editor = null) {
         .filter(c => !c.closest(".riga-ingrediente"))
         .map(c => c.type === "checkbox" ? c.checked : c.value);
     return JSON.stringify([campi, editor ? leggiEditorIngredienti(editor).righe : []]);
+}
+
+// Per le righe rilette da una bozza, prima di ridisegnarle.
+function righeRicettaValide(righe) {
+    return Array.isArray(righe) && righe.every(r => typeof r?.nome === "string");
 }
 
 // Controllo immediato nel browser; il server lo ripete comunque.

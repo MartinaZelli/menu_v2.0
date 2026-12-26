@@ -193,6 +193,8 @@
         // I piatti cella per cella dopo l'ultima generazione, apertura o
         // salvataggio (vedi celleDiPartenza).
         let cellePartenza = {};
+        // I campi dell'editor dei pasti com'erano all'apertura.
+        let editorIniziale = "";
 
         window.onload = async () => {
             document.getElementById("contenitore-data").innerHTML = htmlCampoData("data-inizio");
@@ -200,9 +202,29 @@
             collegaSpuntaContorno(document.getElementById("edit-tipologia"), document.getElementById("edit-contorno"));
             document.getElementById("data-inizio").addEventListener("change", cambiaData);
 
+            // Lo stato lasciato prima del login: prende il posto di cio' che
+            // direbbe l'indirizzo. Se non ha la forma attesa si scarta.
+            const salvata = riprendiBozza("menu");
+            const dataValida = d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+            const bozza = salvata && dataValida(salvata.data)
+                && (salvata.dataOrigine === null || dataValida(salvata.dataOrigine))
+                && (salvata.tabella === null || GIORNI_KEY.every(g => MOMENTI.every(m =>
+                    Array.isArray(salvata.tabella?.[g]?.[m]) && salvata.tabella[g][m].every(piattoValido))))
+                && Array.isArray(salvata.blocchi) && salvata.blocchi.every(b =>
+                    GIORNI_KEY.includes(b?.giorno) && MOMENTI.includes(b.momento) && RUOLI.includes(b.ruolo)
+                    && (b.nessuno ? b.piatto === null : piattoValido(b.piatto)))
+                && Array.isArray(salvata.contorniTolti)
+                && salvata.contorniTolti.every(c => c === null || piattoValido(c))
+                && salvata.presenze && Object.entries(salvata.presenze).every(([chiave, persone]) =>
+                    GIORNI_KEY.includes(chiave.split("_")[0]) && MOMENTI.includes(chiave.split("_")[1])
+                    && Number.isInteger(persone))
+                && Array.isArray(salvata.stagioni)
+                && typeof salvata.persone === "string" && typeof salvata.tempoMassimo === "string"
+                ? salvata : null;
+
             const parametri = new URLSearchParams(location.search);
             const daAprire = parametri.get("settimana");
-            const caricata = daAprire ? await caricaSettimanaSalvata(daAprire) : false;
+            const caricata = !bozza && daAprire ? await caricaSettimanaSalvata(daAprire) : false;
             if (!caricata) impostaData(new Date());
 
             // ?data=AAAA-MM-GG insieme a ?settimana: "copia su un'altra data"
@@ -217,6 +239,22 @@
             // Stagioni proposte all'apertura: quella del mese + generico.
             // Non si ricalcolano al cambio di data: sovrascriverebbero una scelta fatta a mano.
             selezionaStagioni([stagionePerData(dataSelezionata()), "generico"]);
+
+            // Senza un menu si salva solo se qualcosa e' cambiato rispetto a qui.
+            const iniziale = JSON.stringify(statoPagina());
+            if (bozza) {
+                impostaData(dataDaIso(bozza.data));
+                ultimoMenuServer = bozza.tabella;
+                pastiBloccati = bozza.blocchi;
+                pastiBloccati.forEach((blocco, i) => {
+                    if (bozza.contorniTolti[i]) contorniTolti.set(blocco, bozza.contorniTolti[i]);
+                });
+                dataOrigine = bozza.dataOrigine;
+                presenze = bozza.presenze;
+                document.getElementById("persone").value = bozza.persone;
+                document.getElementById("tempo-massimo").value = bozza.tempoMassimo;
+                selezionaStagioni(bozza.stagioni);
+            }
             renderTable();
             aggiornaBanner();
             VISTA_COMPATTA.addEventListener("change", renderTable);
@@ -224,8 +262,76 @@
             window.addEventListener("beforeunload", evento => {
                 if (haModificheNonSalvate()) evento.preventDefault();
             });
+            registraBozza("menu", () => {
+                const stato = statoPagina();
+                return stato.tabella || JSON.stringify(stato) !== iniziale ? stato : undefined;
+            });
             await Promise.all([caricaArchivio(), caricaCatalogo()]);
+
+            // L'editor si riapre dopo: gli servono archivio e catalogo.
+            const editor = bozza?.editor;
+            if (editor && GIORNI_KEY.includes(editor.giorno) && MOMENTI.includes(editor.momento)
+                    && RUOLI.includes(editor.ruolo) && righeRicettaValide(editor.campi?.ingredienti)) {
+                const campi = editor.campi;
+                apriEditor(editor.giorno, editor.momento, editor.ruolo);
+                document.getElementById("edit-nome").value = campi.nome;
+                proteinaScelta = typeof campi.proteina === "string" ? campi.proteina : null;
+                disegnaEditorIngredienti(document.getElementById("edit-ingredienti"), campi.ingredienti);
+                document.getElementById("edit-in-archivio").checked = Boolean(campi.inArchivio);
+                document.getElementById("edit-tipologia").value = campi.tipologia;
+                document.getElementById("edit-stagione").value = campi.stagione;
+                document.getElementById("edit-tempo").value = campi.tempo;
+                document.getElementById("edit-lavoro").checked = Boolean(campi.lavoro);
+                document.getElementById("edit-contorno").checked = Boolean(campi.contorno);
+                aggiornaSpuntaContorno(document.getElementById("edit-tipologia"), document.getElementById("edit-contorno"));
+                mostraCampiArchivio();
+                aggiornaEditorPerNome();
+            }
         };
+
+        // --- Bozza per il login ------------------------------------------
+
+        // Un piatto riletto da una bozza. La proteina finisce in un attributo
+        // class senza escape: si accettano solo lettere e spazi.
+        function piattoValido(piatto) {
+            return typeof piatto?.nome === "string"
+                && (piatto.proteina == null || (typeof piatto.proteina === "string" && /^[a-z ]*$/.test(piatto.proteina)))
+                && (piatto.ingredienti == null || Array.isArray(piatto.ingredienti));
+        }
+
+        function campiEditor() {
+            return {
+                nome: document.getElementById("edit-nome").value,
+                // La scelta dell'utente e non la tendina, che si aggiorna in ritardo.
+                proteina: proteinaScelta,
+                ingredienti: leggiEditorIngredienti(document.getElementById("edit-ingredienti")).righe,
+                inArchivio: document.getElementById("edit-in-archivio").checked,
+                tipologia: document.getElementById("edit-tipologia").value,
+                stagione: document.getElementById("edit-stagione").value,
+                tempo: document.getElementById("edit-tempo").value,
+                lavoro: document.getElementById("edit-lavoro").checked,
+                contorno: document.getElementById("edit-contorno").checked,
+            };
+        }
+
+        // Tutto cio' che si perderebbe ricaricando la pagina. contorniTolti e'
+        // una WeakMap sui blocchi: diventa una lista nello stesso ordine.
+        function statoPagina() {
+            const aperto = document.getElementById("modal-editor").style.display === "block";
+            const campi = aperto ? campiEditor() : null;
+            return {
+                tabella: ultimoMenuServer,
+                blocchi: pastiBloccati,
+                contorniTolti: pastiBloccati.map(b => contorniTolti.get(b) ?? null),
+                data: formattaDataLocale(dataCorrente),
+                dataOrigine,
+                presenze,
+                stagioni: stagioniSelezionate(),
+                tempoMassimo: document.getElementById("tempo-massimo").value,
+                persone: document.getElementById("persone").value,
+                editor: aperto && JSON.stringify(campi) !== editorIniziale ? { ...datiEditor(), campi } : null,
+            };
+        }
 
         // --- Stagioni ----------------------------------------------------
 
@@ -623,6 +729,7 @@
             document.getElementById("overlay").style.display = "block";
             // Con la finestra gia' visibile, perche' l'avviso sia annunciato.
             aggiornaEditorPerNome();
+            editorIniziale = JSON.stringify(campiEditor());
             document.getElementById("edit-nome").focus();
         }
 

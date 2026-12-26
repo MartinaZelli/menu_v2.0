@@ -104,6 +104,10 @@ applicazioni stanno dietro lo stesso host e la divisione è per percorso:
 | `/openapi.json` | backend :8000 |
 | tutto il resto | frontend :8080 |
 
+Le pagine chiamano le API con `chiamaServer()` (`comune.js`): se la sessione del
+proxy di login è finita ricaricano la pagina, passano dal login e ritrovano ciò
+che non era salvato ([frontend/CLAUDE.md](frontend/CLAUDE.md)).
+
 `/health` non è instradato: le sonde servono all'orchestratore, non al
 pubblico. La regola è scritta in tre posti da tenere allineati: l'Ingress del
 chart (`deploy/chart/values.yaml`), il proxy di sviluppo
