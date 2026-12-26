@@ -18,8 +18,11 @@ nginx (`ghcr.io/martinazelli/menu-frontend`). Nessun build step per il frontend.
 ├── deploy/
 │   ├── chart/                   # chart Helm per il cluster homelab (bjw-s common)
 │   └── compose/proxy.conf       # proxy di sviluppo: stessa divisione dell'Ingress
+├── .trivyignore                 # falle accettate dalla scansione, con motivo e scadenza
+├── .github/dependabot.yml       # proposte settimanali di aggiornamento
 ├── .github/workflows/           # ci.yml: controlli su ogni PR; publish.yml: due immagini + chart a
-│                                # ogni release; controlli.yml: i controlli, richiamati da entrambi
+│                                # ogni release; controlli.yml: i controlli, richiamati da entrambi;
+│                                # scansione.yml: falle note nelle due immagini
 ├── .claude/rules/               # regole per Claude Code (vedi CLAUDE.md)
 ├── backend/
 │   ├── Dockerfile
@@ -609,6 +612,78 @@ helm lint deploy/chart --strict
 helm template menu deploy/chart --set ingress.main.enabled=true
 ```
 
+### Scansione delle immagini
+
+`scansione.yml` costruisce le due immagini senza cache e le controlla con
+Trivy: su ogni PR, ogni lunedì su `main` e a mano (Actions > scansione > Run
+workflow). Fallisce solo per falle `HIGH` o `CRITICAL` **che hanno già una
+correzione**. Controlla ciò che si costruirebbe oggi, non le immagini già
+rilasciate: per portare una correzione nel cluster serve una release.
+**Limite:** Trivy vede i pacchetti Alpine e quelli Python installati con pip,
+non l'interprete Python, che nell'immagine ufficiale è compilato dai sorgenti:
+una sua falla non fa fallire la scansione. Il tag `python:3.12-alpine3.24`
+segue l'ultima 3.12 a ogni ricostruzione.
+In un repository pubblico GitHub spegne le esecuzioni programmate dopo 60
+giorni senza attività: si riaccendono dalla pagina del workflow.
+
+**Blocca la release, non il merge** (scelta voluta): una falla pubblicata oggi
+non deve fermare PR che non c'entrano, ma non deve finire in una versione
+nuova. Per questo i suoi job non sono fra i controlli obbligatori di `main`,
+mentre `publish.yml` la richiama e, se fallisce, non pubblica né immagini né
+chart (la release su GitHub e il tag restano).
+
+Se ferma una release si corregge, o si annota l'eccezione, con una PR su
+`main`. Rilanciare il workflow della release non basta: usa lo stesso commit,
+quindi gli stessi Dockerfile e lo stesso `.trivyignore` (serve solo se la
+correzione è arrivata da fuori, per esempio un pacchetto Alpine pubblicato
+dopo). Dopo il merge si pubblica una release con un numero nuovo, oppure si
+cancellano la release e il tag e si ricreano sul commit nuovo: spostare il tag
+o modificare la release non fa ripartire il workflow.
+
+Quando fallisce, la tabella nel log dice pacchetto, versione installata,
+versione corretta e identificativo (CVE):
+
+1. **Pacchetto Python**: si alza la versione in `backend/requirements.txt`,
+   seguendo la procedura in testa al file.
+2. **Pacchetto Alpine**: i Dockerfile fanno già `apk upgrade`, quindi di solito
+   basta rilanciare la scansione.
+3. **nginx**: si alza il tag nel `FROM`, restando in 1.30.
+4. **Non si può correggere subito** (la correzione non è ancora nell'immagine
+   base, o rompe qualcosa): si annota in [.trivyignore](.trivyignore), con il
+   motivo sulla riga sopra e una scadenza:
+
+```text
+# nginx: 1.30.x corretta non ancora pubblicata nell'immagine base
+CVE-2026-12345 exp:2027-01-31
+```
+
+L'eccezione vale per entrambe le immagini. Alla scadenza la falla torna a far
+fallire la scansione: si corregge, oppure si rinnova spiegando perché.
+
+La stessa scansione in locale, sull'immagine costruita come nella sezione
+precedente:
+
+```bash
+TRIVY=$(sed -n 's/^ *version: v//p' .github/workflows/scansione.yml)
+docker save -o menu.tar menu:locale
+docker run --rm -v "$PWD:/lavoro:ro" -w /lavoro "aquasec/trivy:$TRIVY" image \
+  --input menu.tar --scanners vuln --severity HIGH,CRITICAL \
+  --ignore-unfixed --exit-code 1
+rm menu.tar
+```
+
+Per il frontend si ripete con `menu-frontend:locale` al posto di `menu:locale`.
+
+Gli aggiornamenti li propone Dependabot ([dependabot.yml](.github/dependabot.yml)),
+ogni lunedì. Python resta 3.12, nginx 1.30 e MySQL 8.4: per cambiare serie si
+modifica a mano anche la regola `ignore`. Non propone una versione nuova di
+Alpine (il `3.24` nel `FROM`) né di Trivy (`version` in `scansione.yml`, da cui
+la legge anche il comando locale qui sopra): si alzano a mano. In
+`requirements.txt` alza le versioni già elencate ma non rifà il `pip freeze`:
+se un aggiornamento porta una dipendenza indiretta nuova, va aggiunta a mano.
+La verifica dell'immagine del backend confronta il `pip freeze` con quel file e
+fallisce finché non coincidono.
+
 ### Test e qualità
 
 ```bash
@@ -695,7 +770,8 @@ Immagini e chart si pubblicano **pubblicando una GitHub release**: dopo il
 merge su `main` si crea il tag `vX.Y.Z` (ammesso un suffisso di prerelease,
 per esempio `v1.3.0-rc1`) e la release. Il workflow `publish.yml` rifiuta un
 tag in un altro formato o il cui commit non è su `main`, esegue gli stessi
-controlli delle PR (`controlli.yml`), costruisce le immagini amd64
+controlli delle PR (`controlli.yml`) e la
+[scansione delle immagini](#scansione-delle-immagini), costruisce le immagini amd64
 `ghcr.io/martinazelli/menu:vX.Y.Z` e `ghcr.io/martinazelli/menu-frontend:vX.Y.Z`
 (taggate esattamente come la release, nessun `latest`) e pubblica il chart
 `oci://ghcr.io/martinazelli/charts/menu` con versione `X.Y.Z`, senza `v`

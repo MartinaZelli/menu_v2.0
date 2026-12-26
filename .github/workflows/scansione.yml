@@ -1,0 +1,61 @@
+# Cerca falle note nelle due immagini: su ogni PR, ogni lunedi' su main (le
+# falle escono anche quando il codice non cambia), a mano e prima di una
+# release, richiamato da publish.yml. Blocca la release e non il merge, di
+# proposito: non va fra i controlli obbligatori di main.
+# Fallisce solo per falle HIGH o CRITICAL che hanno gia' una correzione; cosa
+# fare in quel caso e' nel README.
+#
+# Le action sono fissate allo SHA del commit: un tag si puo' spostare. E'
+# successo a trivy-action (GHSA-69fq-xp46-6x23, marzo 2026), con quasi tutti i
+# tag riscritti per rubare i segreti della CI.
+name: scansione
+
+on:
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Il nome del gruppo e' scritto per esteso: in un workflow richiamato
+# github.workflow e' quello del chiamante.
+concurrency:
+  group: scansione-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  scansione:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # Una falla nel backend non deve nascondere quelle del frontend.
+      fail-fast: false
+      matrix:
+        cartella: [backend, frontend]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Nessuna cache: si scansiona cio' che una release costruirebbe oggi, con
+      # i pacchetti di oggi.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.cartella }}
+          load: true
+          tags: ${{ matrix.cartella }}:scansione
+      # Dalla 0.35.0 i rilasci di trivy-action sono immutabili; le versioni
+      # precedenti sono quelle compromesse.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          # Dependabot non aggiorna questo numero: si alza a mano.
+          version: v0.77.0
+          image-ref: ${{ matrix.cartella }}:scansione
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore
