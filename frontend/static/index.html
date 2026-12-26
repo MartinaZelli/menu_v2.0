@@ -151,6 +151,7 @@
                     </select>
                     <label for="edit-tempo">Minuti</label><input type="number" id="edit-tempo" min="0" step="5" value="30">
                     <label for="edit-lavoro">Per lavoro</label><input type="checkbox" id="edit-lavoro">
+                    <label for="edit-contorno">Con contorno</label><input type="checkbox" id="edit-contorno">
                 </div>
             </div>
         </div>
@@ -185,6 +186,7 @@
         window.onload = async () => {
             document.getElementById("contenitore-data").innerHTML = htmlCampoData("data-inizio");
             preparaCampoData("data-inizio");
+            collegaSpuntaContorno(document.getElementById("edit-tipologia"), document.getElementById("edit-contorno"));
             document.getElementById("data-inizio").addEventListener("change", cambiaData);
 
             const parametri = new URLSearchParams(location.search);
@@ -522,6 +524,8 @@
             disegnaEditorIngredienti(document.getElementById("edit-ingredienti"), ricetta);
             document.getElementById("edit-in-archivio").checked = false;
             document.getElementById("edit-tipologia").value = ruolo === "contorno" ? "contorno" : "unico";
+            document.getElementById("edit-contorno").checked = true;
+            aggiornaSpuntaContorno(document.getElementById("edit-tipologia"), document.getElementById("edit-contorno"));
             document.getElementById("edit-errore").textContent = "";
             mostraCampiArchivio();
             aggiornaEditorPerNome();
@@ -588,6 +592,7 @@
                 stagione: document.getElementById("edit-stagione").value,
                 tempo: tempo === "" ? 0 : Number(tempo),
                 adatto_al_lavoro: document.getElementById("edit-lavoro").checked,
+                vuole_contorno: contornoPerNuovoPiatto(document.getElementById("edit-contorno")),
                 ingredienti,
             };
             const res = await fetch("/menu/aggiungi-piatti", {

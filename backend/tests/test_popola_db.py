@@ -196,3 +196,18 @@ def test_conservare_lo_storico_impedisce_di_rimuovere_un_piatto_usato(db: Sessio
     with pytest.raises(IntegrityError):
         sincronizza(db, ridotto, MACRO_DESIDERATE, svuota_storico=False)
     db.rollback()
+
+
+def test_il_contorno_viene_riallineato_al_dataset(db: Session) -> None:
+    """Come tempo e stagione: popola_db.py riporta anche la spunta al dataset."""
+    sincronizza(db, PIATTI_DATA, MACRO_DESIDERATE)
+    caprese = db.query(PiattoDB).filter(PiattoDB.nome == "Caprese").one()
+    tomino = db.query(PiattoDB).filter(PiattoDB.nome == "Tomino").one()
+    assert (caprese.vuole_contorno, tomino.vuole_contorno) == (False, None)
+
+    caprese.vuole_contorno = True
+    tomino.vuole_contorno = False
+    db.commit()
+    sincronizza(db, PIATTI_DATA, MACRO_DESIDERATE)
+
+    assert (caprese.vuole_contorno, tomino.vuole_contorno) == (False, None)

@@ -82,7 +82,7 @@
             <summary title="Apri o chiudi"><h2>➕ Aggiungi piatti</h2><span class="segno" aria-hidden="true"></span></summary>
             <table class="a-schede">
                 <thead>
-                    <tr><th>Nome</th><th>Proteina</th><th>Stagione</th><th>Tipologia</th><th>Minuti</th><th>Per lavoro</th><th>Ingredienti</th><th></th></tr>
+                    <tr><th>Nome</th><th>Proteina</th><th>Stagione</th><th>Tipologia</th><th>Minuti</th><th>Per lavoro</th><th>Contorno</th><th>Ingredienti</th><th></th></tr>
                 </thead>
                 <tbody id="righe-nuove"></tbody>
             </table>
@@ -132,6 +132,7 @@
             <label for="mod-tipologia">Tipologia</label><select id="mod-tipologia"></select>
             <label for="mod-tempo">Minuti</label><input type="number" id="mod-tempo" min="0" step="5">
             <label for="mod-lavoro">Per lavoro</label><input type="checkbox" id="mod-lavoro">
+            <label for="mod-contorno">Con contorno</label><input type="checkbox" id="mod-contorno">
         </div>
         <div class="sezione-ingredienti">
             <label>Ingredienti <span style="font-weight:normal">(quantità per una persona)</span></label>
@@ -191,13 +192,17 @@
                 <td data-etichetta="Tipologia"><select data-campo="tipologia">${opzioni(TIPOLOGIE, da("tipologia") ?? "unico")}</select></td>
                 <td data-etichetta="Minuti"><input type="number" data-campo="tempo" min="0" step="5" placeholder="min"></td>
                 <td class="centro" data-etichetta="Per lavoro"><input type="checkbox" data-campo="adatto_al_lavoro"></td>
+                <td class="centro" data-etichetta="Contorno"><input type="checkbox" data-campo="vuole_contorno" checked></td>
                 <td class="centro" data-etichetta="Ingredienti"><button class="btn-neutro btn-piccolo" data-azione="ricetta" title="Ingredienti del piatto">🧾 0</button></td>
                 <td class="centro"><button class="btn-errore btn-piccolo" title="Togli riga" onclick="togliRiga(this)">✕</button></td>`;
 
             const ricetta = document.createElement("tr");
             ricetta.className = "riga-ricetta chiusa";
-            ricetta.innerHTML = `<td colspan="8"><div class="editor-ricetta"></div></td>`;
+            ricetta.innerHTML = `<td colspan="9"><div class="editor-ricetta"></div></td>`;
             riga.ricetta = ricetta;
+            // Subito, non solo al cambio: la tipologia e' ereditata dalla riga precedente.
+            collegaSpuntaContorno(riga.querySelector("[data-campo=tipologia]"),
+                                  riga.querySelector("[data-campo=vuole_contorno]"));
 
             const bottone = riga.querySelector("[data-azione=ricetta]");
             bottone.onclick = () => apriChiudiRicetta(riga);
@@ -261,6 +266,7 @@
                 tipologia: valore("tipologia"),
                 tempo: valore("tempo") === "" ? null : Number(valore("tempo")),
                 adatto_al_lavoro: riga.querySelector("[data-campo=adatto_al_lavoro]").checked,
+                vuole_contorno: contornoPerNuovoPiatto(riga.querySelector("[data-campo=vuole_contorno]")),
             };
             // Senza righe compilate il campo non si manda: piatto senza ricetta.
             const { righe } = ricettaDellaRiga(riga);
@@ -504,6 +510,8 @@
             document.getElementById("mod-tipologia").innerHTML = opzioni(TIPOLOGIE, piatto.tipologia ?? "unico");
             document.getElementById("mod-tempo").value = piatto.tempo ?? "";
             document.getElementById("mod-lavoro").checked = Boolean(piatto.adatto_al_lavoro);
+            document.getElementById("mod-contorno").checked = piatto.vuole_contorno !== false;
+            aggiornaSpuntaContorno(document.getElementById("mod-tipologia"), document.getElementById("mod-contorno"));
             document.getElementById("mod-errore").textContent = "";
             disegnaEditorIngredienti(document.getElementById("mod-ingredienti"), ricette[id] || []);
             document.getElementById("dialogo-modifica").showModal();
@@ -512,6 +520,14 @@
         function chiudiModifica() {
             document.getElementById("dialogo-modifica").close();
             inModifica = null;
+        }
+
+        // La scelta si manda solo se cambiata: salvare un altro campo non deve
+        // trasformare null in true, ne' sovrascrivere quanto scelto in un'altra scheda.
+        function contornoModificato(piatto) {
+            const spunta = document.getElementById("mod-contorno");
+            const prima = piatto.vuole_contorno !== false;
+            return !spunta.disabled && spunta.checked !== prima ? spunta.checked : null;
         }
 
         async function salvaModifica() {
@@ -525,6 +541,7 @@
                 tipologia: document.getElementById("mod-tipologia").value,
                 tempo: tempo === "" ? null : Number(tempo),
                 adatto_al_lavoro: document.getElementById("mod-lavoro").checked,
+                vuole_contorno: contornoModificato(inModifica),
             };
             const { righe, elementi } = leggiEditorIngredienti(document.getElementById("mod-ingredienti"));
             const problema = controllaRiga(dati) || problemaIngredienti(righe);
@@ -554,6 +571,7 @@
             await Promise.all([caricaPiatti(), caricaCatalogo()]);
         }
 
+        collegaSpuntaContorno(document.getElementById("mod-tipologia"), document.getElementById("mod-contorno"));
         preparaFiltri();
         azzeraFiltri();
         aggiungiRiga();

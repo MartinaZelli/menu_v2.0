@@ -254,6 +254,30 @@ function tabellaSettimana(dataInizio, cella) {
     return { testa, corpo };
 }
 
+// --- Contorno -------------------------------------------------------------------
+
+// Solo primi e secondi ricevono un contorno (vuole_contorno() in src/service.py).
+const TIPOLOGIE_CON_CONTORNO = ["primo", "secondo"];
+
+// La casella e' attiva solo dove la scelta ha effetto.
+function aggiornaSpuntaContorno(tipologia, spunta) {
+    spunta.disabled = !TIPOLOGIE_CON_CONTORNO.includes(tipologia.value);
+    spunta.title = spunta.disabled ? "Il contorno si aggiunge solo a primi e secondi" : "";
+}
+
+// Da chiamare una volta per coppia. Chi poi cambia la tipologia da codice
+// deve richiamare aggiornaSpuntaContorno(): .value non lancia "change".
+function collegaSpuntaContorno(tipologia, spunta) {
+    tipologia.addEventListener("change", () => aggiornaSpuntaContorno(tipologia, spunta));
+    aggiornaSpuntaContorno(tipologia, spunta);
+}
+
+// Per un piatto nuovo si manda solo il "no": una casella lasciata com'era non
+// e' una scelta, e nel database resta null.
+function contornoPerNuovoPiatto(spunta) {
+    return !spunta.disabled && !spunta.checked ? false : null;
+}
+
 // --- Ingredienti ---------------------------------------------------------------
 
 // Devono coincidere con l'enum Unita di src/enums.py.

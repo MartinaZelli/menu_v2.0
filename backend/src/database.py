@@ -36,6 +36,9 @@ class PiattoDB(Base):
     tempo = Column(Integer)
     adatto_al_lavoro = Column(Boolean)
     tipologia = Column(String(50))
+    # Aggiunta dalla migrazione 0007. NULL = nessuno ha scelto: vale "si'". Conta
+    # solo per primi e secondi, gli unici che ricevono un contorno.
+    vuole_contorno = Column(Boolean, nullable=True)
 
 # --- TABELLA TOTALE (Settimana) ---
 class SettimanaDB(Base):

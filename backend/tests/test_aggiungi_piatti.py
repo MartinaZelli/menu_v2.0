@@ -1,4 +1,5 @@
 """Inserimento di piu' piatti in una richiesta: tutti o nessuno."""
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -88,3 +89,16 @@ def test_oltre_il_limite_di_righe_risponde_422(client: TestClient, db_popolato: 
     righe = [_riga(f"Piatto {i}") for i in range(101)]
 
     assert client.post("/menu/aggiungi-piatti", json=righe).status_code == 422
+
+
+@pytest.mark.parametrize(("campo", "atteso"), [
+    ({}, None), ({"vuole_contorno": False}, False), ({"vuole_contorno": True}, True),
+])
+def test_aggiungi_piatti_salva_la_spunta(
+    client: TestClient, db_popolato: Session, campo: dict[str, object], atteso: bool | None,
+) -> None:
+    risposta = client.post("/menu/aggiungi-piatti", json=[_riga("Zuppa di farro", **campo)])
+
+    assert risposta.status_code == 200
+    [nuovo_id] = risposta.json()["ids"]
+    assert db_popolato.get(PiattoDB, nuovo_id).vuole_contorno is atteso

@@ -137,6 +137,9 @@ def sincronizza(
             p_db.adatto_al_lavoro = p_data["adatto_al_lavoro"]
             p_db.tipologia = p_data["tipologia"]
             p_db.stagione = p_data["stagione"]
+            # .get: nel dataset il campo c'e' solo dove vale False. Assente =
+            # NULL (vuole il contorno), come sui database creati dalle migrazioni.
+            p_db.vuole_contorno = p_data.get("vuole_contorno")
         else:
             print(f"Aggiunta nuovo piatto: {p_data['nome']}")
             session.add(PiattoDB(**p_data))
