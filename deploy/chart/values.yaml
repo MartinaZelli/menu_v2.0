@@ -505,7 +505,8 @@ persistence:
       mysql:
         app:
           - path: /var/lib/mysql
-  # I dump. Acceso da backup.enabled; storageClass e size si cambiano da qui.
+  # I dump. Acceso da backup.enabled. storageClass e size si scelgono da qui,
+  # PRIMA della prima accensione (vedi README).
   backup:
     enabled: false
     type: persistentVolumeClaim
