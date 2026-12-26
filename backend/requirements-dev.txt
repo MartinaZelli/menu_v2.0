@@ -10,16 +10,18 @@
 
 -r requirements.txt
 
-pytest
+# Versioni fissate con == come in requirements.txt: la CI le installa a ogni PR,
+# e una versione nuova uscita nel frattempo farebbe fallire PR che non c'entrano.
+pytest==9.2.0
 # ruff: linter e ordinatore di import. La configurazione sta in ruff.toml, con
 # target-version = py312 per corrispondere all'immagine e non alla macchina di
 # sviluppo. Girava finora solo come estensione dell'editor, quindi i controlli
 # dipendevano da chi la aveva installata.
 #   .venv/bin/ruff check .
 #   .venv/bin/ruff check --fix .
-ruff
+ruff==0.17.8
 # httpx2 e' richiesto da fastapi.testclient.TestClient: e' il client HTTP che
 # esegue le richieste contro l'app in memoria, senza aprire una porta di rete.
 # Era httpx: Starlette lo accetta ancora ma emette StarletteDeprecationWarning
 # a ogni esecuzione dei test, e prova httpx2 per primo (starlette/testclient.py).
-httpx2
+httpx2==2.18.2
