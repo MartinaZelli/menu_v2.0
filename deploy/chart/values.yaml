@@ -64,6 +64,18 @@ x-frontend-image: &frontendImage
   tag: "{{ .Chart.AppVersion }}"
   pullPolicy: IfNotPresent
 
+# Backup notturno del database, spento di default. Questo e' l'unico
+# interruttore: templates/common.yaml accende insieme il CronJob e il volume.
+# Il volume sta sullo stesso disco di MySQL: protegge dagli errori (migrazione
+# sbagliata, cancellazione), NON dalla rottura del disco.
+backup:
+  enabled: false
+  # Formato cron, ora di Europe/Rome.
+  schedule: "0 3 * * *"
+  # Quanti dump RIUSCITI tenere. Si contano per numero e non per eta': se il
+  # backup smette di funzionare, le copie vecchie restano dove sono.
+  keep: 30
+
 controllers:
   menu:
     type: deployment
@@ -276,6 +288,134 @@ controllers:
           limits:
             memory: 1Gi
 
+  # Acceso da backup.enabled (non da qui).
+  backup:
+    enabled: false
+    type: cronjob
+    cronjob:
+      timeZone: Europe/Rome
+      concurrencyPolicy: Forbid
+      # Nodo spento alle 3: il giro si recupera se torna entro 12 ore (il
+      # default della libreria, 30 secondi, lo salterebbe).
+      startingDeadlineSeconds: 43200
+      # Due nuovi tentativi per un errore passeggero; 6 non aggiungono nulla.
+      backoffLimit: 2
+      # Tetto per tutto il Job, tentativi compresi. E' l'ultima rete: scaduto
+      # questo i pod vengono cancellati con i loro log, per questo lo script ha
+      # un tempo massimo suo, piu' corto.
+      activeDeadlineSeconds: 900
+      successfulJobsHistory: 3
+      failedJobsHistory: 3
+    pod:
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      # Il volume e' ReadWriteOnce ed e' montato anche da MySQL: il Job deve
+      # stare sul suo stesso nodo, altrimenti con un volume di rete non parte.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: '{{ .Release.Name }}'
+                  app.kubernetes.io/controller: mysql
+              topologyKey: kubernetes.io/hostname
+    containers:
+      app:
+        # La stessa immagine del server: mysqldump della stessa versione, e
+        # gia' presente sul nodo.
+        image:
+          repository: mysql
+          tag: 8.4.13
+          pullPolicy: IfNotPresent
+        env:
+          DB_HOST: '{{ include "bjw-s.common.lib.chart.names.fullname" . }}-mysql'
+          # mysqldump legge la password da qui: cosi' non compare mai negli
+          # argomenti del comando ne' nei log.
+          MYSQL_PWD:
+            valueFrom:
+              secretKeyRef:
+                name: menu-secrets
+                key: db-password
+          BACKUP_KEEP: "{{ .Values.backup.keep }}"
+          # Secondi concessi al dump: se il server sparisce a meta', mysqldump
+          # resta appeso senza dare errore.
+          BACKUP_TIMEOUT: "300"
+        command: [bash, -c]
+        args:
+          - |
+            # pipefail: senza, un mysqldump fallito seguito da un gzip riuscito
+            # passerebbe per buono.
+            set -euo pipefail
+            umask 077
+
+            # Con 0 o un valore non numerico la pulizia cancellerebbe tutto.
+            if [[ ! $BACKUP_KEEP =~ ^[1-9][0-9]*$ ]]; then
+              echo "ERRORE: backup.keep deve essere un intero maggiore di 0: '$BACKUP_KEEP'" >&2
+              exit 1
+            fi
+
+            stamp=$(date -u +%Y%m%dT%H%M%SZ)
+            finale="/backup/menu-$stamp.sql.gz"
+            provvisorio="$finale.tmp"
+            trap 'rm -f -- "$provvisorio"' EXIT
+            # Resti di un Job ucciso di colpo. Solo quelli vecchi: un Job
+            # lanciato a mano puo' girare insieme a quello notturno.
+            find /backup -maxdepth 1 -name 'menu-*.sql.gz.tmp' -mmin +60 -delete
+
+            # Un pod appena nato puo' essere rifiutato per qualche secondo,
+            # finche' la NetworkPolicy non lo riconosce.
+            for tentativo in {1..30}; do
+              timeout 10 mysqladmin ping -h "$DB_HOST" --connect-timeout=5 --silent && break
+              if (( tentativo == 30 )); then
+                echo "ERRORE: MySQL non raggiungibile su $DB_HOST" >&2
+                exit 1
+              fi
+              sleep 2
+            done
+
+            # --no-tablespaces: l'utente menu non ha il privilegio PROCESS.
+            timeout "$BACKUP_TIMEOUT" mysqldump -h "$DB_HOST" -u menu \
+              --single-transaction --no-tablespaces menu | gzip > "$provvisorio"
+
+            # Un file troncato puo' superare gzip -t: conta anche che mysqldump
+            # abbia scritto la sua riga finale.
+            gzip -t "$provvisorio"
+            ultima=$(zcat "$provvisorio" | tail -n 1)
+            if [[ $ultima != "-- Dump completed"* ]]; then
+              echo "ERRORE: dump incompleto" >&2
+              exit 1
+            fi
+            sync "$provvisorio"
+            mv -- "$provvisorio" "$finale"
+            sync /backup
+            echo "Backup riuscito: $finale ($(stat -c %s "$finale") byte)"
+
+            # SOLO ORA si eliminano i piu' vecchi. Il nome contiene la data,
+            # quindi l'ordine alfabetico e' quello cronologico.
+            shopt -s nullglob
+            dump=(/backup/menu-[0-9]*T[0-9]*Z.sql.gz)
+            eccesso=$(( ${#dump[@]} - BACKUP_KEEP ))
+            if (( eccesso > 0 )); then
+              rm -v -- "${dump[@]:0:eccesso}"
+            fi
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            memory: 256Mi
+
 service:
   menu:
     controller: menu
@@ -358,6 +498,30 @@ persistence:
       mysql:
         app:
           - path: /var/lib/mysql
+  # I dump. Acceso da backup.enabled; storageClass e size si cambiano da qui.
+  backup:
+    enabled: false
+    type: persistentVolumeClaim
+    suffix: backup
+    accessMode: ReadWriteOnce
+    size: 1Gi
+    storageClass: local-path
+    # Come i dati: i backup sopravvivono alla disinstallazione.
+    retain: true
+    advancedMounts:
+      backup:
+        app:
+          - path: /backup
+      # Montato in sola lettura anche in MySQL, per due motivi:
+      # - local-path crea il volume solo quando un pod lo usa; con il solo
+      #   CronJob il PVC resta Pending fino alle 3 di notte, e un helm upgrade
+      #   con attesa (Flux) fallisce;
+      # - per elencare e ripristinare i dump serve un pod acceso che li veda.
+      # Accendere o spegnere il backup riavvia quindi MySQL una volta.
+      mysql:
+        app:
+          - path: /backup
+            readOnly: true
   # Con il root filesystem in sola lettura MySQL ha bisogno di due cartelle
   # scrivibili: il socket e i file temporanei.
   mysql-run:

@@ -8,4 +8,24 @@ global:
 {{- end -}}
 {{- $_ := mergeOverwrite .Values (include "menu.hardcodedValues" . | fromYaml) -}}
 
+{{- /*
+  backup.enabled e' l'unico interruttore: la libreria vuole il CronJob e il
+  volume accesi insieme (uno solo dei due da' errore nel template). La
+  pianificazione passa da qui perche' la libreria non la espande come
+  template.
+*/ -}}
+{{- define "menu.backupValues" -}}
+controllers:
+  backup:
+    enabled: true
+    cronjob:
+      schedule: {{ .Values.backup.schedule | quote }}
+persistence:
+  backup:
+    enabled: true
+{{- end -}}
+{{- if .Values.backup.enabled -}}
+{{- $_ := mergeOverwrite .Values (include "menu.backupValues" . | fromYaml) -}}
+{{- end }}
+
 {{ include "bjw-s.common.loader.generate" . }}
