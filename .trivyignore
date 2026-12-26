@@ -1,0 +1,6 @@
+# Falle accettate per ora dalla scansione delle immagini (scansione.yml).
+# Ogni riga ha il motivo sopra e una scadenza: passata quella data la falla
+# torna a far fallire la scansione. Esempio (vedi README):
+#
+# <pacchetto>: <perche' non si corregge adesso>
+# CVE-AAAA-NNNNN exp:AAAA-MM-GG

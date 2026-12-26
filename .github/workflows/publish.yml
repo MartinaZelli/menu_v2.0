@@ -86,10 +86,9 @@ jobs:
           flavor: latest=false
           tags: type=raw,value=${{ steps.version.outputs.tag }}
       # Nessuna cache, qui e per l'altra immagine: una release si costruisce
-      # sempre da zero. Qui serve perche' Docker riuserebbe il vecchio risultato
-      # di "apk add" anche se nel frattempo Alpine ha pubblicato correzioni di
-      # sicurezza; il frontend non ha "apk add", i suoi pacchetti Alpine arrivano
-      # dall'immagine base.
+      # sempre da zero. Altrimenti Docker riuserebbe il vecchio risultato di
+      # "apk upgrade" (in entrambi i Dockerfile) e di "apk add" anche se nel
+      # frattempo Alpine ha pubblicato correzioni di sicurezza.
       - uses: docker/build-push-action@v7
         with:
           context: backend

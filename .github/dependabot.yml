@@ -1,0 +1,108 @@
+# Proposte di aggiornamento: una volta a settimana, raggruppate, poche PR.
+# Le proposte passano dagli stessi controlli di ogni PR; unire resta una scelta.
+#
+# Gli "ignore" tengono ogni componente nella sua serie: il salto si fa a mano,
+# e in quel momento la regola va aggiornata.
+#
+# cooldown: una versione si propone solo dopo una settimana, il tempo di
+# accorgersi di un rilascio difettoso o manomesso.
+version: 2
+
+updates:
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Rome
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    # Le major restano fuori dal gruppo: una PR ciascuna, da leggere a parte.
+    groups:
+      python-minori:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directories: [/backend, /frontend]
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Rome
+    cooldown:
+      default-days: 7
+      # L'attesa si misura dall'ultimo push del tag su Docker Hub, e questa
+      # immagine si ricostruisce ogni lunedi': non passerebbe mai.
+      exclude: ["nginx/nginx-unprivileged"]
+    open-pull-requests-limit: 2
+    groups:
+      immagini-base:
+        patterns: ["*"]
+    ignore:
+      # La stessa minor di ruff (ruff.toml) e della CI (controlli.yml).
+      - dependency-name: python
+        versions: [">= 3.13"]
+      # 1.30 e' il ramo stable di nginx, 1.31 il mainline.
+      - dependency-name: nginx/nginx-unprivileged
+        versions: [">= 1.31"]
+
+  # Il proxy di sviluppo in docker-compose.yml.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Rome
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    groups:
+      compose:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: nginx
+        versions: [">= 1.31"]
+
+  # La libreria "common" (Chart.yaml e Chart.lock) e MySQL (values.yaml). Le
+  # immagini dell'applicazione hanno come tag l'appVersion e non sono toccate.
+  - package-ecosystem: helm
+    directory: /deploy/chart
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Rome
+    cooldown:
+      default-days: 7
+      # Come nginx-unprivileged nel blocco docker: il tag di MySQL viene
+      # ripubblicato a ogni aggiornamento di Oracle Linux, quasi ogni settimana.
+      exclude: ["mysql"]
+    open-pull-requests-limit: 1
+    groups:
+      chart:
+        patterns: ["*"]
+    ignore:
+      # 8.4 e' la LTS.
+      - dependency-name: mysql
+        versions: [">= 8.5"]
+      # Una major di "common" cambia la forma dei values.
+      - dependency-name: common
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Rome
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    groups:
+      actions:
+        patterns: ["*"]
