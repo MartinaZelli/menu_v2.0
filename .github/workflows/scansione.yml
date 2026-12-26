@@ -1,5 +1,7 @@
 # Cerca falle note nelle due immagini: su ogni PR, ogni lunedi' su main (le
-# falle escono anche quando il codice non cambia) e a mano.
+# falle escono anche quando il codice non cambia), a mano e prima di una
+# release, richiamato da publish.yml. Blocca la release e non il merge, di
+# proposito: non va fra i controlli obbligatori di main.
 # Fallisce solo per falle HIGH o CRITICAL che hanno gia' una correzione; cosa
 # fare in quel caso e' nel README.
 #
@@ -13,10 +15,13 @@ on:
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
+# Il nome del gruppo e' scritto per esteso: in un workflow richiamato
+# github.workflow e' quello del chiamante.
 concurrency:
   group: scansione-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true

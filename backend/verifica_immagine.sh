@@ -5,6 +5,8 @@
 # uid 1000).
 # I test usano SQLite, che non vede gli errori tipici di MySQL: colonne
 # mancanti, VARCHAR troppo corti, collation.
+# Prima controlla che nell'immagine ci siano solo le dipendenze fissate in
+# requirements.txt.
 set -euo pipefail
 
 readonly TENTATIVI=30
@@ -25,6 +27,7 @@ readonly NOME="verifica-backend-$$"
 readonly NOME_DB="$NOME-db"
 RADICE=$(cd "$(dirname "$0")/.." && pwd)
 readonly VALORI="$RADICE/deploy/chart/values.yaml"
+readonly REQUISITI="$RADICE/backend/requirements.txt"
 
 pulizia() {
     # -v: toglie anche i volumi anonimi creati dall'immagine di MySQL.
@@ -41,6 +44,30 @@ fallisci() {
     done
     exit 1
 }
+
+# nome==versione, con il nome normalizzato (PEP 503): pip freeze usa la grafia
+# del pacchetto, che puo' differire da quella scritta a mano.
+normalizza() {
+    sed 's/#.*//; s/[[:space:]]//g; /^$/d' \
+        | awk -F '==' -v OFS='==' '{ $1 = tolower($1); gsub(/[-_.]+/, "-", $1); print }' \
+        | LC_ALL=C sort
+}
+
+# Una dipendenza indiretta non fissata si installa lo stesso, all'ultima
+# versione: senza questo confronto non se ne accorgerebbe nessuno.
+verifica_dipendenze() {
+    local installate differenze
+    installate=$(docker run --rm "$IMMAGINE" pip freeze)
+    if differenze=$(diff <(normalizza < "$REQUISITI") <(normalizza <<< "$installate")); then
+        return 0
+    fi
+    echo "ERRORE: pip freeze dell'immagine e backend/requirements.txt non coincidono." >&2
+    echo "Righe con '<': solo in requirements.txt. Righe con '>': solo nell'immagine." >&2
+    echo "$differenze" | grep '^[<>]' >&2
+    exit 1
+}
+
+verifica_dipendenze
 
 # La versione di MySQL viene dal chart: la verifica usa sempre quella del
 # cluster, senza una seconda copia da aggiornare.

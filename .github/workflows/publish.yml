@@ -28,8 +28,12 @@ jobs:
   controlli:
     uses: ./.github/workflows/controlli.yml
 
+  # Falle gravi gia' correggibili fermano la release.
+  scansione:
+    uses: ./.github/workflows/scansione.yml
+
   publish:
-    needs: controlli
+    needs: [controlli, scansione]
     runs-on: ubuntu-latest
     # Solo questo job pubblica: i controlli non ricevono il permesso.
     permissions:

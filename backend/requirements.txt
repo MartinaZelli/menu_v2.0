@@ -12,8 +12,10 @@
 # test con -W error, popolamento, sonde e smoke test delle API.
 #
 # Per aggiornare: modificare le dirette, costruire l'immagine senza cache,
-# rifare le verifiche e riportare qui l'output di
+# riportare qui l'output di
 #   docker run --rm <immagine> pip freeze
+# e rifare le verifiche: verifica_immagine.sh lo confronta con questo file e
+# fallisce se non coincidono.
 
 # --- dirette (usate dal codice) ---
 fastapi==0.165.2
