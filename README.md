@@ -663,7 +663,13 @@ separazione) e `popola_db.py` lanciato da un Job.
 - un Secret `menu-secrets` (chiavi `root-password`, `db-password`) che il
   chart **non** crea: lo fornisce il cluster, cifrato con SOPS;
 - un CronJob `menu-backup`, spento di default: vedi
-  [Backup del database](#backup-del-database).
+  [Backup del database](#backup-del-database);
+- le NetworkPolicy, che il chart **non** crea: senza, ogni pod del cluster
+  può chiamare il backend saltando l'Ingress (e la sua autenticazione) e
+  aprire connessioni a MySQL. Le fornisce il cluster e devono lasciar passare
+  solo l'Ingress controller verso `menu` e `menu-frontend`, e verso MySQL solo
+  il pod `menu` e, quando il backup è acceso, il pod del backup (etichetta
+  `app.kubernetes.io/controller: backup`).
 
 Immagini e chart si pubblicano **pubblicando una GitHub release**: dopo il
 merge su `main` si crea il tag `vX.Y.Z` (ammesso un suffisso di prerelease,
@@ -1029,7 +1035,8 @@ L'applicazione non ha autenticazione: scrittura, modifica ed eliminazione sono
 aperte a chiunque la raggiunga (nel lab Kubernetes il Service è un `NodePort`
 su 30080). Nel cluster homelab l'accesso è protetto **davanti** all'app, con
 un Middleware `basicAuth` di Traefik sull'Ingress: è il cluster a decidere chi
-entra, come per le altre applicazioni.
+entra, come per le altre applicazioni. Il Middleware controlla solo chi passa
+dall'Ingress: gli altri pod li fermano le NetworkPolicy del cluster.
 
 ### Dipendenze fissate
 
