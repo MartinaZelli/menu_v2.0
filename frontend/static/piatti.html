@@ -214,8 +214,13 @@
             editor.addEventListener("input", aggiornaConteggio);
             editor.addEventListener("click", aggiornaConteggio);
 
+            riga.iniziale = statoDellaRiga(riga);  // con i valori ereditati
             tbody.append(riga, ricetta);
             riga.querySelector("[data-campo=nome]").focus();
+        }
+
+        function statoDellaRiga(riga) {
+            return statoDelModulo(riga, riga.ricetta.querySelector(".editor-ricetta"));
         }
 
         function apriChiudiRicetta(riga) {
@@ -495,6 +500,7 @@
         // --- Modifica ---------------------------------------------------------
 
         let inModifica = null;
+        let modificaIniziale = null;
 
         function notaStaccati(quanti) {
             return quanti ? ` ${quanti} pasti nei menu salvati conservano la versione precedente.` : "";
@@ -514,7 +520,13 @@
             aggiornaSpuntaContorno(document.getElementById("mod-tipologia"), document.getElementById("mod-contorno"));
             document.getElementById("mod-errore").textContent = "";
             disegnaEditorIngredienti(document.getElementById("mod-ingredienti"), ricette[id] || []);
+            modificaIniziale = statoDellaModifica();
             document.getElementById("dialogo-modifica").showModal();
+        }
+
+        function statoDellaModifica() {
+            return statoDelModulo(document.getElementById("dialogo-modifica"),
+                                  document.getElementById("mod-ingredienti"));
         }
 
         function chiudiModifica() {
@@ -571,6 +583,13 @@
             await Promise.all([caricaPiatti(), caricaCatalogo()]);
         }
 
+        // Con Esc la finestra si chiude da se': conta solo se e' ancora aperta.
+        window.addEventListener("beforeunload", evento => {
+            const nuove = righeDelForm().some(r => statoDellaRiga(r) !== r.iniziale);
+            const modifica = document.getElementById("dialogo-modifica").open
+                && statoDellaModifica() !== modificaIniziale;
+            if (nuove || modifica) evento.preventDefault();
+        });
         collegaSpuntaContorno(document.getElementById("mod-tipologia"), document.getElementById("mod-contorno"));
         preparaFiltri();
         azzeraFiltri();

@@ -185,6 +185,14 @@
 
         // --- Modifica --------------------------------------------------------
 
+        let modificaIniziale = null;
+
+        // Con Esc la finestra si chiude da se': conta solo se e' ancora aperta.
+        window.addEventListener("beforeunload", evento => {
+            const finestra = document.getElementById("dialogo-modifica");
+            if (finestra.open && statoDelModulo(finestra) !== modificaIniziale) evento.preventDefault();
+        });
+
         function apriModifica(id) {
             selezionato = ingredienti.find(i => i.id === id);
             if (!selezionato) return;
@@ -195,6 +203,7 @@
             document.getElementById("mod-errore").textContent = "";
             aggiornaAvviso();
             document.getElementById("mod-unita").onchange = aggiornaAvviso;
+            modificaIniziale = statoDelModulo(document.getElementById("dialogo-modifica"));
             document.getElementById("dialogo-modifica").showModal();
         }
 

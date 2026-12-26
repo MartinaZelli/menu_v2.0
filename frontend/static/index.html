@@ -190,9 +190,9 @@
         let presenze = {};
         // Il contenuto dell'ultimo menu salvato o aperto (vedi firmaMenu).
         let firmaSalvata = null;
-        // Il contenuto dopo l'ultima generazione, apertura o salvataggio: diverso
-        // da quello a video vuol dire che l'utente ha cambiato qualcosa.
-        let contenutoDiPartenza = null;
+        // I piatti cella per cella dopo l'ultima generazione, apertura o
+        // salvataggio (vedi celleDiPartenza).
+        let cellePartenza = {};
 
         window.onload = async () => {
             document.getElementById("contenitore-data").innerHTML = htmlCampoData("data-inizio");
@@ -290,9 +290,8 @@
             ultimoMenuServer = settimana.tabella;
             document.getElementById("persone").value = settimana.persone;
             presenze = Object.fromEntries(settimana.presenze.map(p => [`${p.giorno}_${p.momento}`, p.persone]));
-            const aperto = menuAVideo();
-            firmaSalvata = firmaMenu(aperto);
-            contenutoDiPartenza = contenutoMenu(aperto);
+            firmaSalvata = firmaMenu(menuAVideo());
+            cellePartenza = celleDiPartenza();
             return true;
         }
 
@@ -957,25 +956,24 @@
             return GIORNI_KEY.some(g => MOMENTI.some(m => menu.tabella[g][m].length > 0));
         }
 
-        // Solo cio' che il salvataggio registra, data esclusa: lo stesso piatto
-        // ripreso dall'archivio non e' una modifica. I giorni contano per
-        // posizione nella settimana, cosi' cambiare data non cambia il contenuto.
-        function contenutoMenu(menu) {
+        // Di un piatto, cio' che il salvataggio registra.
+        function improntaPiatto(p) {
+            const ricetta = p.id === ID_SEGNAPOSTO ? p.ingredienti ?? [] : [];
+            return JSON.stringify([p.id, p.nome, p.proteina ?? null,
+                                   ricetta.map(r => [r.nome, r.quantita ?? null, r.unita, Boolean(r.dispensa)])]);
+        }
+
+        // La data piu' cio' che il salvataggio registra: lo stesso piatto ripreso
+        // dall'archivio non e' una modifica.
+        function firmaMenu(menu) {
             // Il campo data si puo' svuotare: la tabella resta quella di dataCorrente.
             const data = menu.data_inizio_settimana;
             const giorni = chiaviInOrdine(data ? dataDaIso(data) : dataCorrente);
-            const pasti = giorni.flatMap((g, posizione) => MOMENTI.flatMap(m => menu.tabella[g][m].map(p => {
-                const ricetta = p.id === ID_SEGNAPOSTO ? p.ingredienti ?? [] : [];
-                return [posizione, m, p.ruolo, p.id, p.nome, p.proteina ?? null,
-                        ricetta.map(r => [r.nome, r.quantita ?? null, r.unita, Boolean(r.dispensa)])];
-            })));
+            const pasti = giorni.flatMap((g, posizione) => MOMENTI.flatMap(m => menu.tabella[g][m]
+                .map(p => [posizione, m, p.ruolo, improntaPiatto(p)])));
             const eccezioni = menu.presenze.filter(p => p.persone !== menu.persone)
                 .map(p => `${giorni.indexOf(p.giorno)}_${p.momento}_${p.persone}`).sort();
-            return JSON.stringify([menu.persone, pasti, eccezioni]);
-        }
-
-        function firmaMenu(menu) {
-            return JSON.stringify([menu.data_inizio_settimana, contenutoMenu(menu)]);
+            return JSON.stringify([data, menu.persone, pasti, eccezioni]);
         }
 
         // Senza pasti non c'e' nulla da perdere.
@@ -984,9 +982,39 @@
             return haPasti(menu) && firmaMenu(menu) !== firmaSalvata;
         }
 
-        function haCambiamentiDellUtente() {
-            const menu = menuAVideo();
-            return haPasti(menu) && contenutoMenu(menu) !== contenutoDiPartenza;
+        // Le celle a video, con la chiave per posizione nella settimana: cambiare
+        // data non sposta i piatti.
+        function celle() {
+            return chiaviInOrdine(dataCorrente).flatMap((giorno, posizione) =>
+                MOMENTI.flatMap(momento => RUOLI.map(ruolo => ({
+                    giorno, momento, ruolo, chiave: `${posizione}_${momento}_${ruolo}`,
+                    ...pastoDellaCella(giorno, momento, ruolo),
+                }))));
+        }
+
+        // Un piatto messo a mano e bloccato resta fuori: se poi si sblocca, la
+        // rigenerazione lo farebbe perdere.
+        function celleDiPartenza() {
+            return Object.fromEntries(celle()
+                .filter(c => c.pasto && !(c.bloccato && messiAMano.has(c.pasto)))
+                .map(c => [c.chiave, improntaPiatto(c.pasto)]));
+        }
+
+        // Sotto una pietanza bloccata il contorno se ne va, o arriva, anche da
+        // solo: non e' una scelta dell'utente.
+        function contornoMossoDaSolo({ giorno, momento, ruolo, chiave, pasto }) {
+            if (ruolo !== "contorno") return false;
+            const pietanza = pastoDellaCella(giorno, momento, "pietanza");
+            if (!pietanza.bloccato) return false;
+            if (!pasto) return !vuoleContorno(pietanza.pasto);
+            return !(chiave in cellePartenza) && !messiAMano.has(pasto);
+        }
+
+        // La rigenerazione sostituisce solo le celle senza lucchetto.
+        function rigenerandoSiPerde() {
+            return haPasti(menuAVideo()) && celle().some(c => !c.bloccato
+                && (c.pasto ? improntaPiatto(c.pasto) : undefined) !== cellePartenza[c.chiave]
+                && !contornoMossoDaSolo(c));
         }
 
         // Salva il menu (e con lui la sua lista della spesa, che il server
@@ -997,6 +1025,7 @@
                 mostraMessaggio("Aggiungi o genera almeno un piatto per salvare il menu.", "errore");
                 return false;
             }
+            const salvate = celleDiPartenza();  // di cio' che si manda, non dopo l'attesa
             try {
                 if (!(await confermaSovrascrittura(menu.data_inizio_settimana))) return false;
                 const res = await chiamaServer("/menu/salva", {
@@ -1012,7 +1041,7 @@
                 // l'indirizzo lo riflette, cosi' un ricaricamento riapre questo.
                 dataOrigine = menu.data_inizio_settimana;
                 firmaSalvata = firmaMenu(menu);
-                contenutoDiPartenza = contenutoMenu(menu);
+                cellePartenza = salvate;
                 history.replaceState(null, "", `?settimana=${dataOrigine}`);
                 aggiornaBanner();
                 return true;
@@ -1047,7 +1076,7 @@
                 mostraMessaggio("Seleziona almeno una stagione.", "errore");
                 return;
             }
-            if (haCambiamentiDellUtente()
+            if (rigenerandoSiPerde()
                 && !confirm("Hai modificato il menu: i pasti non bloccati vengono sostituiti. Continuare?")) return;
             const corpo = {
                 stagioni: stagioni,
@@ -1075,7 +1104,7 @@
                 ultimoMenuServer = data.tabella;
                 contorniTolti = new WeakMap();  // erano del menu di prima
                 segnaBloccatiAMano(corpo.pasti_bloccati);
-                contenutoDiPartenza = contenutoMenu(menuAVideo());
+                cellePartenza = celleDiPartenza();
                 renderTable();
             } catch (e) {
                 console.error(e);
@@ -1088,7 +1117,7 @@
             if (haModificheNonSalvate()
                 && !confirm("Ci sono modifiche non salvate: svuotando si perdono. Continuare?")) return;
             firmaSalvata = null;
-            contenutoDiPartenza = null;
+            cellePartenza = {};
             pastiBloccati = [];
             presenze = {};
             ultimoMenuServer = null;

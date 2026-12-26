@@ -420,6 +420,15 @@ function leggiEditorIngredienti(contenitore) {
     return { righe, elementi };
 }
 
+// Cio' che sta scritto in un modulo, per sapere se l'utente l'ha cambiato: i
+// campi e, dall'editor, le sole righe ingrediente compilate.
+function statoDelModulo(modulo, editor = null) {
+    const campi = [...modulo.querySelectorAll("input, select")]
+        .filter(c => !c.closest(".riga-ingrediente"))
+        .map(c => c.type === "checkbox" ? c.checked : c.value);
+    return JSON.stringify([campi, editor ? leggiEditorIngredienti(editor).righe : []]);
+}
+
 // Controllo immediato nel browser; il server lo ripete comunque.
 function problemaIngredienti(righe) {
     const visti = new Set();
