@@ -8,8 +8,9 @@
 # Sono fissate anche le dipendenze INDIRETTE: starlette, che cambiava, non e'
 # elencata qui sotto fra le dirette ma arriva tramite fastapi.
 #
-# Versioni verificate il 2026-12-12 su python:3.12-alpine3.24 con MySQL 8.4:
-# test con -W error, popolamento, sonde e smoke test delle API.
+# La CI le verifica a ogni PR: test con -W error (Python 3.12, SQLite) e,
+# sull'immagine python:3.12-alpine3.24 con MySQL 8.4, migrazioni, sonde e
+# smoke test delle API.
 #
 # Per aggiornare: modificare le dirette, costruire l'immagine senza cache,
 # riportare qui l'output di
