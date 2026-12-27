@@ -91,9 +91,16 @@
                 </li>`).join("");
         }
 
-        async function apriSettimana(dataIso) {
+        // L'indirizzo segue la settimana scelta: un ricaricamento riapre quella.
+        // Senza una settimana aperta resta com'e', per poter riprovare.
+        function seleziona(dataIso) {
             selezionata = dataIso;
+            if (dataIso) history.replaceState(null, "", `?settimana=${encodeURIComponent(dataIso)}`);
             disegnaElenco();
+        }
+
+        async function apriSettimana(dataIso) {
+            seleziona(dataIso);
             const richiesta = ++ultimaRichiesta;
             const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
             const settimana = res.ok ? await res.json() : null;
@@ -101,8 +108,7 @@
             if (richiesta !== ultimaRichiesta) return;
             if (!settimana) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
-                selezionata = dataAperta();
-                disegnaElenco();
+                seleziona(dataAperta());
                 return;
             }
             disegnaDettaglio(settimana);
@@ -345,9 +351,12 @@
             if (settimanaAperta) disegnaDettaglio(settimanaAperta);
         });
 
-        // All'apertura si mostra subito la settimana piu' recente.
+        // All'apertura si mostra subito la settimana dell'indirizzo (quella aperta
+        // prima di un ricaricamento o del login), altrimenti la piu' recente.
         caricaElenco().then(() => {
-            if (settimane.length) apriSettimana(settimane[0].data_inizio);
+            const chiesta = new URLSearchParams(location.search).get("settimana");
+            const daAprire = settimane.some(s => s.data_inizio === chiesta) ? chiesta : settimane[0]?.data_inizio;
+            if (daAprire) apriSettimana(daAprire);
         });
     </script>
 </body>

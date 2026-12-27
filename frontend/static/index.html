@@ -190,42 +190,186 @@
         let presenze = {};
         // Il contenuto dell'ultimo menu salvato o aperto (vedi firmaMenu).
         let firmaSalvata = null;
+        // La firma dello stesso menu come lo restituisce il server, che salvando
+        // riscrive qualcosa (nomi degli ingredienti, quantita', persone dei pasti
+        // vuoti): dopo un login si confronta solo con un'altra sua risposta.
+        let versioneServer = null;
         // I piatti cella per cella dopo l'ultima generazione, apertura o
         // salvataggio (vedi celleDiPartenza).
         let cellePartenza = {};
+        // I campi dell'editor dei pasti com'erano all'apertura.
+        let editorIniziale = "";
+        // Per sapere se c'e' qualcosa da salvare prima del login: il menu che il
+        // server ha gia' (o quello della pagina appena aperta) e i filtri
+        // all'apertura. Lucchetti e contorni tolti il server non li conserva:
+        // non ne fanno parte, e finche' ci sono si salvano in bozza.
+        let menuSalvato = "";
+        let filtriIniziali = "";
 
-        window.onload = async () => {
+        window.onload = () => {
             document.getElementById("contenitore-data").innerHTML = htmlCampoData("data-inizio");
             preparaCampoData("data-inizio");
             collegaSpuntaContorno(document.getElementById("edit-tipologia"), document.getElementById("edit-contorno"));
             document.getElementById("data-inizio").addEventListener("change", cambiaData);
 
-            const parametri = new URLSearchParams(location.search);
-            const daAprire = parametri.get("settimana");
-            const caricata = daAprire ? await caricaSettimanaSalvata(daAprire) : false;
-            if (!caricata) impostaData(new Date());
+            const caricamento = (async () => {
+                const parametri = new URLSearchParams(location.search);
+                const daAprire = parametri.get("settimana");
+                const caricata = daAprire ? await caricaSettimanaSalvata(daAprire) : false;
+                if (!caricata) impostaData(new Date());
 
-            // ?data=AAAA-MM-GG insieme a ?settimana: "copia su un'altra data"
-            // dallo storico. Si sposta il menu caricato come farebbe l'utente
-            // cambiando la data a mano.
-            const destinazione = parametri.get("data");
-            if (caricata && destinazione) {
-                impostaCampoData("data-inizio", destinazione);
-                cambiaData();
-            }
+                // ?data=AAAA-MM-GG insieme a ?settimana: "copia su un'altra data"
+                // dallo storico. Si sposta il menu caricato come farebbe l'utente
+                // cambiando la data a mano.
+                const destinazione = parametri.get("data");
+                if (caricata && destinazione) {
+                    impostaCampoData("data-inizio", destinazione);
+                    cambiaData();
+                }
 
-            // Stagioni proposte all'apertura: quella del mese + generico.
-            // Non si ricalcolano al cambio di data: sovrascriverebbero una scelta fatta a mano.
-            selezionaStagioni([stagionePerData(dataSelezionata()), "generico"]);
-            renderTable();
-            aggiornaBanner();
-            VISTA_COMPATTA.addEventListener("change", renderTable);
-            // Qui e non subito: firmaMenu legge il campo data, appena creato.
-            window.addEventListener("beforeunload", evento => {
-                if (haModificheNonSalvate()) evento.preventDefault();
+                // Stagioni proposte all'apertura: quella del mese + generico.
+                // Non si ricalcolano al cambio di data: sovrascriverebbero una scelta fatta a mano.
+                selezionaStagioni([stagionePerData(dataSelezionata()), "generico"]);
+                renderTable();
+                aggiornaBanner();
+                VISTA_COMPATTA.addEventListener("change", renderTable);
+                // Qui e non subito: firmaMenu legge il campo data, appena creato.
+                window.addEventListener("beforeunload", evento => {
+                    if (!bozzeAlSicuro && haModificheNonSalvate()) evento.preventDefault();
+                });
+                menuSalvato = JSON.stringify(menuAVideo());
+                filtriIniziali = JSON.stringify([stagioniSelezionate(), document.getElementById("tempo-massimo").value]);
+                const esiti = await Promise.all([caricaArchivio(), caricaCatalogo()]);
+                // La settimana dell'indirizzo non serve alla bozza, che ha gia' tutto:
+                // se non si e' caricata lo dice il confronto con versioneServer.
+                return esiti.every(Boolean);
+            })();
+
+            // La bozza lasciata prima del login prende il posto di quanto caricato.
+            gestisciBozza("menu", caricamento, bozza => {
+                const dataValida = d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+                const valida = dataValida(bozza?.data)
+                    && (bozza.dataOrigine === null || dataValida(bozza.dataOrigine))
+                    && (bozza.tabella === null || GIORNI_KEY.every(g => MOMENTI.every(m =>
+                        Array.isArray(bozza.tabella?.[g]?.[m]) && bozza.tabella[g][m].every(piattoValido))))
+                    && Array.isArray(bozza.blocchi) && bozza.blocchi.every(b =>
+                        GIORNI_KEY.includes(b?.giorno) && MOMENTI.includes(b.momento) && RUOLI.includes(b.ruolo)
+                        && (b.nessuno ? b.piatto === null : piattoValido(b.piatto)))
+                    && Array.isArray(bozza.contorniTolti)
+                    && bozza.contorniTolti.every(c => c === null || piattoValido(c))
+                    && bozza.presenze && Object.entries(bozza.presenze).every(([chiave, persone]) =>
+                        GIORNI_KEY.includes(chiave.split("_")[0]) && MOMENTI.includes(chiave.split("_")[1])
+                        && Number.isInteger(persone))
+                    && Array.isArray(bozza.aMano) && bozza.cellePartenza instanceof Object
+                    && Array.isArray(bozza.stagioni)
+                    && typeof bozza.persone === "string" && typeof bozza.tempoMassimo === "string"
+                    && (bozza.editor === null || (GIORNI_KEY.includes(bozza.editor?.giorno)
+                        && MOMENTI.includes(bozza.editor.momento) && RUOLI.includes(bozza.editor.ruolo)
+                        && righeRicettaValide(bozza.editor.campi?.ingredienti)));
+                if (!valida) throw new Error("Bozza del menu non valida.");
+
+                impostaData(dataDaIso(bozza.data));
+                ultimoMenuServer = bozza.tabella;
+                pastiBloccati = bozza.blocchi;
+                pastiBloccati.forEach((blocco, i) => {
+                    if (bozza.contorniTolti[i]) contorniTolti.set(blocco, bozza.contorniTolti[i]);
+                });
+                piattiInOrdine(bozza.tabella, bozza.blocchi, bozza.contorniTolti).forEach((piatto, i) => {
+                    if (piatto && bozza.aMano[i]) messiAMano.add(piatto);
+                });
+                cellePartenza = bozza.cellePartenza;
+                // Il menu salvato da cui parte la bozza non e' piu' quello sul server:
+                // senza dataOrigine il salvataggio chiede prima di sovrascriverlo.
+                const cambiato = bozza.versioneServer !== versioneServer;
+                dataOrigine = cambiato ? null : bozza.dataOrigine;
+                presenze = bozza.presenze;
+                document.getElementById("persone").value = bozza.persone;
+                document.getElementById("tempo-massimo").value = bozza.tempoMassimo;
+                selezionaStagioni(bozza.stagioni);
+                renderTable();
+                aggiornaBanner();
+
+                const editor = bozza.editor;
+                if (editor) {
+                    const campi = editor.campi;
+                    apriEditor(editor.giorno, editor.momento, editor.ruolo);
+                    document.getElementById("edit-nome").value = campi.nome;
+                    proteinaScelta = typeof campi.proteina === "string" ? campi.proteina : null;
+                    disegnaEditorIngredienti(document.getElementById("edit-ingredienti"), campi.ingredienti);
+                    document.getElementById("edit-in-archivio").checked = Boolean(campi.inArchivio);
+                    document.getElementById("edit-tipologia").value = campi.tipologia;
+                    document.getElementById("edit-stagione").value = campi.stagione;
+                    document.getElementById("edit-tempo").value = campi.tempo;
+                    document.getElementById("edit-lavoro").checked = Boolean(campi.lavoro);
+                    document.getElementById("edit-contorno").checked = Boolean(campi.contorno);
+                    aggiornaSpuntaContorno(document.getElementById("edit-tipologia"), document.getElementById("edit-contorno"));
+                    mostraCampiArchivio();
+                    aggiornaEditorPerNome();
+                }
+                return cambiato ? "Il menu salvato è cambiato, è stato eliminato o non si è caricato: qui c'è la tua versione, non ancora salvata." : undefined;
+            }, () => {
+                const stato = statoPagina();
+                const daSalvare = stato.editor || stato.blocchi.length
+                    || JSON.stringify(menuAVideo()) !== menuSalvato
+                    || JSON.stringify([stato.stagioni, stato.tempoMassimo]) !== filtriIniziali;
+                return daSalvare ? stato : undefined;
             });
-            await Promise.all([caricaArchivio(), caricaCatalogo()]);
         };
+
+        // --- Bozza per il login ------------------------------------------
+
+        // Un piatto riletto da una bozza. La proteina finisce in un attributo
+        // class senza escape: si accettano solo lettere e spazi.
+        function piattoValido(piatto) {
+            return typeof piatto?.nome === "string"
+                && (piatto.proteina == null || (typeof piatto.proteina === "string" && /^[a-z ]*$/.test(piatto.proteina)))
+                && (piatto.ingredienti == null || Array.isArray(piatto.ingredienti));
+        }
+
+        function campiEditor() {
+            return {
+                nome: document.getElementById("edit-nome").value,
+                // La scelta dell'utente e non la tendina, che si aggiorna in ritardo.
+                proteina: proteinaScelta,
+                ingredienti: leggiEditorIngredienti(document.getElementById("edit-ingredienti")).righe,
+                inArchivio: document.getElementById("edit-in-archivio").checked,
+                tipologia: document.getElementById("edit-tipologia").value,
+                stagione: document.getElementById("edit-stagione").value,
+                tempo: document.getElementById("edit-tempo").value,
+                lavoro: document.getElementById("edit-lavoro").checked,
+                contorno: document.getElementById("edit-contorno").checked,
+            };
+        }
+
+        // Tutti i piatti di una bozza in un ordine fisso, per salvare e rimettere
+        // il segno di messiAMano, che segue l'oggetto e in JSON si perde.
+        function piattiInOrdine(tabella, blocchi, tolti) {
+            const inTabella = tabella ? GIORNI_KEY.flatMap(g => MOMENTI.flatMap(m => tabella[g][m])) : [];
+            return [...inTabella, ...blocchi.map(b => b.piatto), ...tolti];
+        }
+
+        // Tutto cio' che si perderebbe ricaricando la pagina. contorniTolti e'
+        // una WeakMap sui blocchi: diventa una lista nello stesso ordine.
+        function statoPagina() {
+            const aperto = document.getElementById("modal-editor").style.display === "block";
+            const campi = aperto ? campiEditor() : null;
+            const tolti = pastiBloccati.map(b => contorniTolti.get(b) ?? null);
+            return {
+                tabella: ultimoMenuServer,
+                blocchi: pastiBloccati,
+                contorniTolti: tolti,
+                aMano: piattiInOrdine(ultimoMenuServer, pastiBloccati, tolti).map(p => messiAMano.has(p)),
+                cellePartenza,
+                versioneServer,
+                data: formattaDataLocale(dataCorrente),
+                dataOrigine,
+                presenze,
+                stagioni: stagioniSelezionate(),
+                tempoMassimo: document.getElementById("tempo-massimo").value,
+                persone: document.getElementById("persone").value,
+                editor: aperto && JSON.stringify(campi) !== editorIniziale ? { ...datiEditor(), campi } : null,
+            };
+        }
 
         // --- Stagioni ----------------------------------------------------
 
@@ -291,6 +435,7 @@
             document.getElementById("persone").value = settimana.persone;
             presenze = Object.fromEntries(settimana.presenze.map(p => [`${p.giorno}_${p.momento}`, p.persone]));
             firmaSalvata = firmaMenu(menuAVideo());
+            versioneServer = firmaMenu(settimana);
             cellePartenza = celleDiPartenza();
             return true;
         }
@@ -573,9 +718,10 @@
             const res = await chiamaServer("/menu/elenco-piatti");
             if (!res.ok) {
                 mostraMessaggio(await messaggioErrore(res), "errore");
-                return;
+                return false;
             }
             archivio = await res.json();
+            return true;
         }
 
         function piattiPerRuolo(ruolo) {
@@ -623,6 +769,7 @@
             document.getElementById("overlay").style.display = "block";
             // Con la finestra gia' visibile, perche' l'avviso sia annunciato.
             aggiornaEditorPerNome();
+            editorIniziale = JSON.stringify(campiEditor());
             document.getElementById("edit-nome").focus();
         }
 
@@ -945,7 +1092,8 @@
                 data_inizio_settimana: document.getElementById("data-inizio").value,
                 tabella,
                 persone: personeSettimana(),
-                presenze: Object.entries(presenze).map(([chiave, persone]) => {
+                // In ordine fisso, per confrontare due menu come testo.
+                presenze: Object.entries(presenze).sort().map(([chiave, persone]) => {
                     const [giorno, momento] = chiave.split("_");
                     return { giorno, momento, persone };
                 }),
@@ -1017,6 +1165,13 @@
                 && !contornoMossoDaSolo(c));
         }
 
+        // null se non si riesce a leggerla: dopo un login si avvisa per prudenza.
+        async function rileggiVersione(dataIso) {
+            const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
+            const settimana = res.ok ? await res.json().catch(() => null) : null;
+            return settimana && firmaMenu(settimana);
+        }
+
         // Salva il menu (e con lui la sua lista della spesa, che il server
         // rigenera nella stessa transazione). true se riuscito.
         async function salvaSuServer() {
@@ -1037,6 +1192,8 @@
                     mostraMessaggio((await erroriRicetta(res)).messaggio, "errore");
                     return false;
                 }
+                // Quello inviato, non quello a video: si puo' modificare durante l'invio.
+                menuSalvato = JSON.stringify(menu);
                 // Da qui in poi si sta modificando il menu appena salvato:
                 // l'indirizzo lo riflette, cosi' un ricaricamento riapre questo.
                 dataOrigine = menu.data_inizio_settimana;
@@ -1044,6 +1201,8 @@
                 cellePartenza = salvate;
                 history.replaceState(null, "", `?settimana=${dataOrigine}`);
                 aggiornaBanner();
+                versioneServer = null;
+                versioneServer = await rileggiVersione(dataOrigine);
                 return true;
             } catch (errore) {
                 console.error(errore);
@@ -1117,6 +1276,7 @@
             if (haModificheNonSalvate()
                 && !confirm("Ci sono modifiche non salvate: svuotando si perdono. Continuare?")) return;
             firmaSalvata = null;
+            versioneServer = null;
             cellePartenza = {};
             pastiBloccati = [];
             presenze = {};

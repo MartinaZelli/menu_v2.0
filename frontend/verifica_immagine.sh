@@ -59,9 +59,19 @@ codice() {
     curl --max-time "$MAX_RISPOSTA" -s -o /dev/null -w '%{http_code}' "$@" || echo " (curl: $?)"
 }
 
-for percorso in index.html piatti.html storico.html ingredienti.html comune.js comune.css; do
+PAGINE=(index.html piatti.html storico.html ingredienti.html)
+for percorso in "${PAGINE[@]}" comune.js comune.css; do
     ottenuto=$(codice "$BASE/$percorso")
     [ "$ottenuto" = 200 ] || fallisci "/$percorso risponde $ottenuto, atteso 200"
+done
+
+# Con fetch() diretto una pagina salterebbe la gestione della fine sessione,
+# che sta in chiamaServer() di comune.js.
+for percorso in "${PAGINE[@]}"; do
+    pagina=$(curl --max-time "$MAX_RISPOSTA" -fsS "$BASE/$percorso") || fallisci "/$percorso non si scarica"
+    if grep -nE '(^|[^[:alnum:]_])fetch\(' <<< "$pagina"; then
+        fallisci "/$percorso chiama fetch() invece di chiamaServer()"
+    fi
 done
 
 intestazioni=$(curl --max-time "$MAX_RISPOSTA" -s -D - -o /dev/null "$BASE/index.html" || true)

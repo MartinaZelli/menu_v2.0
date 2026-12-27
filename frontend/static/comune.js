@@ -30,14 +30,98 @@ function escapeHtml(valore) {
         .replaceAll("'", "&#39;");
 }
 
-// --- Server ------------------------------------------------------------------
+// --- Server e sessione -------------------------------------------------------
 
 const STATO_NON_TROVATO = 404;
 const STATO_NON_RAGGIUNGIBILE = 503;
+const STATO_NON_AUTENTICATO = 401;
+
+// L'app sta dietro un proxy di login: a sessione finita le API rispondono 401,
+// e solo ricaricando la pagina si passa dal login e si torna qui. Cio' che non
+// e' ancora salvato si mette in sessionStorage, solo in quel momento.
+// Una pagina che chiede conferma prima di uscire (beforeunload) deve tacere
+// quando bozzeAlSicuro e' vero: ricaricando non si perde nulla.
+
+const PREFISSO_BOZZA = "menu:bozza:";
+const CHIAVE_RICARICA = "menu:ricarica-sessione";
+// Se anche dopo il login le API rispondono 401, non si ricarica all'infinito.
+const PAUSA_RICARICA_MS = 10000;
+
+// Nome dell'editor -> funzione che ne restituisce i valori non salvati.
+const bozze = new Map();
+let controlloSessione = null;
+let paginaInUscita = false;
+// Vero mentre cio' che non e' salvato sta in sessionStorage e la pagina e' coperta.
+let bozzeAlSicuro = false;
+
+// L'indirizzo fa parte della chiave: una bozza torna solo sulla sua pagina.
+function chiaveBozza(nome) {
+    return `${PREFISSO_BOZZA}${location.pathname}${location.search}:${nome}`;
+}
+
+// Copre la pagina, che sotto non si puo' toccare. Si toglie solo con remove():
+// Esc chiude comunque un <dialog> alla seconda pressione, e allora si riapre.
+// testo e' una costante, non passa da escapeHtml().
+function copriPagina(testo) {
+    const dialogo = finestra("dialogo-attesa");
+    dialogo.innerHTML = `<div class="corpo-finestra"><p>${testo}</p>
+        <div class="bottoni"><button type="button" onclick="location.reload()">Ricarica</button></div></div>`;
+    dialogo.onclose = () => dialogo.showModal();
+    if (!dialogo.open) dialogo.showModal();
+}
+
+// L'unico punto che legge e cancella le bozze. Regola: una bozza sta in
+// sessionStorage solo mentre la pagina NON si puo' modificare, cosi' non puo'
+// sopravvivere a un salvataggio e poi coprire dati piu' nuovi.
+// - caricamento: promessa che vale true se sono arrivati i dati che servono a
+//   rimettere la bozza;
+// - applica(valore): rimette la bozza nella pagina, controllandone la forma:
+//   se non puo' lancia un errore; se l'utente deve sapere qualcosa (i dati sul
+//   server sono cambiati) restituisce l'avviso da mostrare;
+// - leggi(): i valori non salvati, o undefined; si chiama a fine sessione.
+// Con una bozza in attesa la pagina resta coperta: se i dati non arrivano non
+// si applica nulla, la bozza resta dov'e' e si puo' solo ricaricare.
+async function gestisciBozza(nome, caricamento, applica, leggi) {
+    const chiave = chiaveBozza(nome);
+    let testo = null;
+    try {
+        testo = sessionStorage.getItem(chiave);
+    } catch (errore) {
+        console.error(errore);
+    }
+    if (testo !== null) {
+        bozzeAlSicuro = true;
+        copriPagina("Recupero delle modifiche non salvate…");
+    }
+    let caricato = false;
+    try {
+        caricato = await caricamento;
+    } catch (errore) {
+        console.error(errore);
+    }
+    if (testo !== null) {
+        if (!caricato) {
+            copriPagina("Non è stato possibile caricare i dati. Le modifiche non salvate sono conservate: ricarica per riprenderle.");
+            return;
+        }
+        // Con due bozze in pagina la prima l'ha gia' tolta.
+        document.getElementById("dialogo-attesa")?.remove();
+        try {
+            sessionStorage.removeItem(chiave);
+            bozzeAlSicuro = false;
+            const avviso = applica(JSON.parse(testo));
+            if (avviso) mostraMessaggio(avviso, "errore");
+        } catch (errore) {
+            console.error(errore);
+            mostraMessaggio("Non è stato possibile riprendere le modifiche non salvate.", "errore");
+        }
+    }
+    bozze.set(nome, leggi);
+}
 
 // fetch() rigetta quando la rete manca, e il pulsante premuto non direbbe
 // nulla. Si restituisce una risposta di errore: ogni chiamante la mostra gia'.
-async function chiamaServer(indirizzo, opzioni) {
+async function richiedi(indirizzo, opzioni) {
     try {
         return await fetch(indirizzo, opzioni);
     } catch (errore) {
@@ -45,6 +129,59 @@ async function chiamaServer(indirizzo, opzioni) {
         const corpo = JSON.stringify({ detail: "Server non raggiungibile!" });
         return new Response(corpo, { status: STATO_NON_RAGGIUNGIBILE });
     }
+}
+
+// Come fetch, per le API dell'app. A sessione finita ricarica la pagina e la
+// promessa resta in sospeso: chi chiama non deve mostrare errori mentre si va
+// al login. Senza proxy (sviluppo) il 401 torna a chi ha chiamato.
+async function chiamaServer(indirizzo, opzioni) {
+    const risposta = await richiedi(indirizzo, opzioni);
+    if (risposta.status !== STATO_NON_AUTENTICATO) return risposta;
+
+    // Un 401 non basta: la conferma e' del proxy. Una sola domanda anche se
+    // falliscono piu' chiamate insieme.
+    if (!controlloSessione) {
+        // Una scheda nascosta non parte per il login: si aspetta che torni in
+        // vista. Se intanto si e' rientrati altrove, la domanda lo dice.
+        const inVista = document.visibilityState === "hidden"
+            ? new Promise(ok => document.addEventListener("visibilitychange", ok, { once: true }))
+            : Promise.resolve();
+        controlloSessione = inVista.then(() => richiedi("/oauth2/auth", { cache: "no-store" }));
+    }
+    const prova = await controlloSessione;
+    if (paginaInUscita) return new Promise(() => {});
+    if (prova.status !== STATO_NON_AUTENTICATO) {
+        controlloSessione = null;
+        // Con la sessione valida (rientrati altrove) si riprova una volta: il
+        // 401 e' del proxy, al backend la prima richiesta non e' arrivata.
+        return prova.ok ? richiedi(indirizzo, opzioni) : risposta;
+    }
+    // Se lo storage non funziona si ricarica lo stesso.
+    try {
+        if (Date.now() - Number(sessionStorage.getItem(CHIAVE_RICARICA)) < PAUSA_RICARICA_MS) {
+            controlloSessione = null;
+            return risposta;
+        }
+        sessionStorage.setItem(CHIAVE_RICARICA, String(Date.now()));
+    } catch (errore) {
+        console.error(errore);
+    }
+    paginaInUscita = true;
+    // Prima della fine del caricamento nessun editor e' registrato: non c'e' una bozza.
+    bozzeAlSicuro ||= bozze.size > 0;
+    for (const [nome, leggi] of bozze) {
+        try {
+            const valore = leggi();
+            if (valore !== undefined) sessionStorage.setItem(chiaveBozza(nome), JSON.stringify(valore));
+        } catch (errore) {
+            bozzeAlSicuro = false;
+            console.error(errore);
+        }
+    }
+    // La bozza e' scritta: fino al ricaricamento la pagina non si tocca.
+    copriPagina("Sessione scaduta: si va al login…");
+    location.reload();
+    return new Promise(() => {});
 }
 
 // --- Date --------------------------------------------------------------------
@@ -320,7 +457,7 @@ async function caricaCatalogo() {
     const res = await chiamaServer("/menu/ingredienti");
     if (!res.ok) {
         mostraMessaggio(await messaggioErrore(res), "errore");
-        return;
+        return false;
     }
     catalogoIngredienti = await res.json();
     let lista = document.getElementById("catalogo-ingredienti");
@@ -332,6 +469,7 @@ async function caricaCatalogo() {
     lista.innerHTML = catalogoIngredienti
         .map(i => `<option value="${escapeHtml(i.nome)}">${escapeHtml(i.unita)}${i.dispensa ? " · dispensa" : ""}</option>`)
         .join("");
+    return true;
 }
 
 // Quantita' leggibile: oltre i 1000 g si passa ai kg, oltre i 1000 ml ai litri.
@@ -427,6 +565,11 @@ function statoDelModulo(modulo, editor = null) {
         .filter(c => !c.closest(".riga-ingrediente"))
         .map(c => c.type === "checkbox" ? c.checked : c.value);
     return JSON.stringify([campi, editor ? leggiEditorIngredienti(editor).righe : []]);
+}
+
+// Per le righe rilette da una bozza, prima di ridisegnarle.
+function righeRicettaValide(righe) {
+    return Array.isArray(righe) && righe.every(r => typeof r?.nome === "string");
 }
 
 // Controllo immediato nel browser; il server lo ripete comunque.

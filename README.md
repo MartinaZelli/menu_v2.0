@@ -104,6 +104,13 @@ applicazioni stanno dietro lo stesso host e la divisione è per percorso:
 | `/openapi.json` | backend :8000 |
 | tutto il resto | frontend :8080 |
 
+Le pagine chiamano le API con `chiamaServer()` (`comune.js`): se la sessione del
+proxy di login è finita ricaricano la pagina, passano dal login e ritrovano ciò
+che non era salvato ([frontend/CLAUDE.md](frontend/CLAUDE.md)). Perché funzioni,
+il proxy di login deve rispondere 401, e non con il redirect, sui percorsi delle
+API (oauth2-proxy: `api-route: ^/menu(/|$)`; le pagine statiche non stanno sotto
+`/menu`) e servire `/oauth2/auth` sullo stesso host.
+
 `/health` non è instradato: le sonde servono all'orchestratore, non al
 pubblico. La regola è scritta in tre posti da tenere allineati: l'Ingress del
 chart (`deploy/chart/values.yaml`), il proxy di sviluppo
@@ -585,8 +592,8 @@ frontend/verifica_immagine.sh menu-frontend:locale
 ```
 
 Lo script avvia l'immagine come nel cluster (root filesystem in sola lettura,
-nessuna capability, utente 101) e controlla pagine, `Cache-Control`, `304` e
-`404`.
+nessuna capability, utente 101) e controlla pagine, `Cache-Control`, `304`,
+`404` e che le pagine non chiamino `fetch()` direttamente.
 
 Quella del backend si verifica contro un MySQL usa e getta, nella versione
 scritta nel chart:
