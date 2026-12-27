@@ -194,6 +194,9 @@
         // riscrive qualcosa (nomi degli ingredienti, quantita', persone dei pasti
         // vuoti): dopo un login si confronta solo con un'altra sua risposta.
         let versioneServer = null;
+        // Cresce a ogni salvataggio e svuotamento: la risposta di una rilettura
+        // partita prima non vale piu'.
+        let giroVersione = 0;
         // I piatti cella per cella dopo l'ultima generazione, apertura o
         // salvataggio (vedi celleDiPartenza).
         let cellePartenza = {};
@@ -1165,11 +1168,19 @@
                 && !contornoMossoDaSolo(c));
         }
 
-        // null se non si riesce a leggerla: dopo un login si avvisa per prudenza.
+        // Chi salva non la aspetta. Finche' non arriva, o se non riesce,
+        // versioneServer resta null: dopo un login si avvisa per prudenza.
         async function rileggiVersione(dataIso) {
-            const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
-            const settimana = res.ok ? await res.json().catch(() => null) : null;
-            return settimana && firmaMenu(settimana);
+            const giro = ++giroVersione;
+            versioneServer = null;
+            try {
+                const res = await chiamaServer(`/menu/settimane/${encodeURIComponent(dataIso)}`);
+                if (!res.ok) return;
+                const versione = firmaMenu(await res.json());
+                if (giro === giroVersione) versioneServer = versione;
+            } catch (errore) {
+                console.error(errore);
+            }
         }
 
         // Salva il menu (e con lui la sua lista della spesa, che il server
@@ -1201,8 +1212,7 @@
                 cellePartenza = salvate;
                 history.replaceState(null, "", `?settimana=${dataOrigine}`);
                 aggiornaBanner();
-                versioneServer = null;
-                versioneServer = await rileggiVersione(dataOrigine);
+                rileggiVersione(dataOrigine);
                 return true;
             } catch (errore) {
                 console.error(errore);
@@ -1277,6 +1287,7 @@
                 && !confirm("Ci sono modifiche non salvate: svuotando si perdono. Continuare?")) return;
             firmaSalvata = null;
             versioneServer = null;
+            giroVersione++;
             cellePartenza = {};
             pastiBloccati = [];
             presenze = {};

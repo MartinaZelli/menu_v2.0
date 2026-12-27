@@ -692,11 +692,13 @@ Gli aggiornamenti li propone Dependabot ([dependabot.yml](.github/dependabot.yml
 ogni lunedì. Python resta 3.12, nginx 1.30 e MySQL 8.4: per cambiare serie si
 modifica a mano anche la regola `ignore`. Non propone una versione nuova di
 Alpine (il `3.24` nel `FROM`) né di Trivy (`version` in `scansione.yml`, da cui
-la legge anche il comando locale qui sopra): si alzano a mano. In
-`requirements.txt` alza le versioni già elencate ma non rifà il `pip freeze`:
-se un aggiornamento porta una dipendenza indiretta nuova, va aggiunta a mano.
-La verifica dell'immagine del backend confronta il `pip freeze` con quel file e
-fallisce finché non coincidono.
+la legge anche il comando locale qui sopra): si alzano a mano. Non vede nemmeno
+il JavaScript di Scalar (`SCALAR_JS_URL` in
+[documentazione.py](backend/src/documentazione.py)): anche quella versione si
+alza a mano. In `requirements.txt` alza le versioni già elencate ma non rifà il
+`pip freeze`: se un aggiornamento porta una dipendenza indiretta nuova, va
+aggiunta a mano. La verifica dell'immagine del backend confronta il
+`pip freeze` con quel file e fallisce finché non coincidono.
 
 ### Test e qualità
 

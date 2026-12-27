@@ -133,7 +133,8 @@ async function richiedi(indirizzo, opzioni) {
 
 // Come fetch, per le API dell'app. A sessione finita ricarica la pagina e la
 // promessa resta in sospeso: chi chiama non deve mostrare errori mentre si va
-// al login. Senza proxy (sviluppo) il 401 torna a chi ha chiamato.
+// al login. Senza proxy di login (sviluppo, basic auth) il 401 torna a chi ha
+// chiamato.
 async function chiamaServer(indirizzo, opzioni) {
     const risposta = await richiedi(indirizzo, opzioni);
     if (risposta.status !== STATO_NON_AUTENTICATO) return risposta;
@@ -150,7 +151,9 @@ async function chiamaServer(indirizzo, opzioni) {
     }
     const prova = await controlloSessione;
     if (paginaInUscita) return new Promise(() => {});
-    if (prova.status !== STATO_NON_AUTENTICATO) {
+    // WWW-Authenticate lo manda la basic auth, non il proxy di login: ricaricando,
+    // al posto della pagina con le modifiche resterebbe un 401.
+    if (prova.status !== STATO_NON_AUTENTICATO || prova.headers.has("WWW-Authenticate")) {
         controlloSessione = null;
         // Con la sessione valida (rientrati altrove) si riprova una volta: il
         // 401 e' del proxy, al backend la prima richiesta non e' arrivata.
